@@ -646,13 +646,8 @@ def compute_angle(time_array: np.ndarray, velocity_array: np.ndarray) -> np.ndar
     np.ndarray
         The estimated angle based on the cumulative trapezoidal integration of the angular velocity.
     """
-    # Perform integration and apply absolute value
-    angle_array = cumulative_trapezoid(
-        y=velocity_array, 
-        x=time_array, 
-        initial=0
-    )
-    return np.abs(angle_array)
+    # No abs(): it folds the angle at every zero crossing and lowers RoM
+    return cumulative_trapezoid(y=velocity_array, x=time_array, initial=0)
 
 
 def remove_moving_average_angle(angle_array: np.ndarray, fs: float) -> pd.Series:
@@ -759,6 +754,26 @@ def extract_angle_extremes(
                         minima_indices = np.delete(minima_indices, i_pks)
                     i_pks -= 1
                 i_pks += 1
+
+    # The loop above stops once either list is exhausted, so consecutive
+    # extrema of the same type can remain at the end of the segment. Merge
+    # any remaining same-type neighbours, keeping the more extreme one.
+    minima_set = {int(i) for i in minima_indices}
+    merged: list[int] = []
+    for idx in sorted(int(i) for i in np.concatenate([minima_indices, maxima_indices])):
+        if merged and ((idx in minima_set) == (merged[-1] in minima_set)):
+            is_min = idx in minima_set
+            more_extreme = (
+                angle_array[idx] < angle_array[merged[-1]]
+                if is_min
+                else angle_array[idx] > angle_array[merged[-1]]
+            )
+            if more_extreme:
+                merged[-1] = idx
+            continue
+        merged.append(idx)
+    minima_indices = np.array([i for i in merged if i in minima_set], dtype=object)
+    maxima_indices = np.array([i for i in merged if i not in minima_set], dtype=object)
 
     # Combine remaining extrema and compute range of motion
     angle_extrema_indices = np.sort(np.concatenate([minima_indices, maxima_indices]))

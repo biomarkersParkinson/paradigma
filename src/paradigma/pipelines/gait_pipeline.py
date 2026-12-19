@@ -435,18 +435,6 @@ def quantify_arm_swing(
         time_array = group[DataColumns.TIME].to_numpy()
         velocity_array = group[DataColumns.VELOCITY].to_numpy()
 
-        # Integrate the angular velocity to obtain an estimation of the angle
-        angle_array = compute_angle(
-            time_array=time_array,
-            velocity_array=velocity_array,
-        )
-
-        # Detrend angle using moving average
-        angle_array = remove_moving_average_angle(
-            angle_array=angle_array,
-            fs=fs,
-        )
-
         segment_meta['per_segment'][segment_nr] = {
             'start_time_s': time_array.min(),
             'end_time_s': time_array.max(),
@@ -457,42 +445,52 @@ def quantify_arm_swing(
         if filtered:
             segment_meta['per_segment'][segment_nr]['duration_filtered_segment_s'] = len(time_array) / fs
 
-        if angle_array.size > 0:  
+        # Split at missing samples (step > 1.5 periods) so no swing spans a gap
+        piece_starts = np.flatnonzero(np.diff(time_array) > 1.5 / fs) + 1
+        for piece_time_array, piece_velocity_array in zip(
+            np.split(time_array, piece_starts), np.split(velocity_array, piece_starts)
+        ):
+            angle_array = compute_angle(
+                time_array=piece_time_array,
+                velocity_array=piece_velocity_array,
+            )
+            angle_array = remove_moving_average_angle(
+                angle_array=angle_array,
+                fs=fs,
+            )
+
             angle_extrema_indices, _, _ = extract_angle_extremes(
                 angle_array=angle_array,
                 sampling_frequency=fs,
                 max_frequency_activity=1.75
             )
 
-            if len(angle_extrema_indices) > 1:  # Requires at minimum 2 peaks
-                try:
-                    rom = compute_range_of_motion(
-                        angle_array=angle_array,
-                        extrema_indices=angle_extrema_indices,
-                    )
-                except Exception as e:
-                    # Handle the error, set RoM to NaN, and log the error
-                    print(f"Error computing range of motion for segment {segment_nr}: {e}")
-                    rom = np.array([np.nan])
+            if len(angle_extrema_indices) < 2:
+                continue
 
-                try:
-                    pav = compute_peak_angular_velocity(
-                        velocity_array=velocity_array,
-                        angle_extrema_indices=angle_extrema_indices
-                    )
-                except Exception as e:
-                    # Handle the error, set pav to NaN, and log the error
-                    print(f"Error computing peak angular velocity for segment {segment_nr}: {e}")
-                    pav = np.array([np.nan])
+            try:
+                rom = compute_range_of_motion(
+                    angle_array=angle_array,
+                    extrema_indices=angle_extrema_indices,
+                )
+            except Exception as e:
+                print(f"Error computing range of motion for segment {segment_nr}: {e}")
+                rom = np.array([np.nan])
 
-                df_params_segment = pd.DataFrame({
-                    DataColumns.SEGMENT_NR: segment_nr,
-                    # DataColumns.SEGMENT_CAT: segment_cat,
-                    DataColumns.RANGE_OF_MOTION: rom,
-                    DataColumns.PEAK_VELOCITY: pav
-                })
+            try:
+                pav = compute_peak_angular_velocity(
+                    velocity_array=piece_velocity_array,
+                    angle_extrema_indices=angle_extrema_indices
+                )
+            except Exception as e:
+                print(f"Error computing peak angular velocity for segment {segment_nr}: {e}")
+                pav = np.array([np.nan])
 
-                arm_swing_quantified.append(df_params_segment)
+            arm_swing_quantified.append(pd.DataFrame({
+                DataColumns.SEGMENT_NR: segment_nr,
+                DataColumns.RANGE_OF_MOTION: rom,
+                DataColumns.PEAK_VELOCITY: pav
+            }))
 
     arm_swing_quantified = pd.concat(arm_swing_quantified, ignore_index=True)
             

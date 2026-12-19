@@ -346,10 +346,15 @@ def aggregate_parameter(parameter: np.ndarray, aggregate: str) -> np.ndarray:
         return np.percentile(parameter, 95)
     elif aggregate == '99p':
         return np.percentile(parameter, 99)
-    elif aggregate == 'std':
-        return np.std(parameter)
-    elif aggregate == 'cov':
-        return np.std(parameter) / np.mean(parameter) if np.mean(parameter) != 0 else 0
+    elif aggregate in ('std', 'cov'):
+        # Sample SD (ddof=1) is undefined for fewer than 2 values
+        if len(parameter) < 2:
+            return np.nan
+        std_value = np.std(parameter, ddof=1)
+        if aggregate == 'std':
+            return std_value
+        mean_value = np.mean(parameter)
+        return std_value / mean_value if mean_value != 0 else np.nan
     else:
         raise ValueError(f"Invalid aggregation method: {aggregate}")
 
