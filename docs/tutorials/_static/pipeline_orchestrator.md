@@ -938,9 +938,12 @@ filtered_gait_df.head()
     WARNING: Time column has irregular sampling
 
 
-    Number of detected gait segments: 49
+    WARNING: Data is not contiguous but validation is disabled. Interpolating over gaps.
 
-    Number of arm swings: 1701
+
+    Number of detected gait segments: 47
+
+    Number of arm swings: 1699
     Individual arm swings:
 
 
@@ -955,44 +958,38 @@ filtered_gait_df.head()
       <th>gait_segment_nr</th>
       <th>range_of_motion</th>
       <th>peak_velocity</th>
-      <th>data_segment_nr</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <th>0</th>
       <td>1</td>
-      <td>15.630865</td>
-      <td>40.860051</td>
-      <td>1</td>
+      <td>15.624562</td>
+      <td>40.844875</td>
     </tr>
     <tr>
       <th>1</th>
       <td>2</td>
-      <td>13.592534</td>
-      <td>21.398907</td>
-      <td>1</td>
+      <td>13.590119</td>
+      <td>21.436342</td>
     </tr>
     <tr>
       <th>2</th>
       <td>2</td>
-      <td>20.881055</td>
-      <td>102.749825</td>
-      <td>1</td>
+      <td>20.877245</td>
+      <td>102.735568</td>
     </tr>
     <tr>
       <th>3</th>
       <td>2</td>
-      <td>16.711431</td>
-      <td>48.656737</td>
-      <td>1</td>
+      <td>16.709358</td>
+      <td>48.634776</td>
     </tr>
     <tr>
       <th>4</th>
       <td>2</td>
-      <td>11.935110</td>
-      <td>26.226800</td>
-      <td>1</td>
+      <td>11.935684</td>
+      <td>26.217534</td>
     </tr>
   </tbody>
 </table>

@@ -7,8 +7,7 @@ from scipy import signal
 from scipy.interpolate import interp1d
 
 from paradigma.config import IMUConfig, PPGConfig
-from paradigma.constants import DataColumns
-from paradigma.segmenting import discard_segments
+from paradigma.segmenting import create_segments, discard_segments
 from paradigma.util import invert_watch_side, round_detected_frequency
 
 logger = logging.getLogger(__name__)
@@ -22,7 +21,7 @@ def resample_data(
     auto_segment: bool = False,
     max_segment_gap_s: float = 1.5,
     min_segment_length_s: float = 1.5,
-) -> tuple[pd.DataFrame, IMUConfig | PPGConfig]:
+) -> pd.DataFrame:
     """
     Unified resampling function with optional auto-segmentation for non-contiguous data.
 
@@ -43,27 +42,22 @@ def resample_data(
     validate_contiguous : bool, default True
         Whether to validate data contiguity. If False, gaps are silently interpolated.
     auto_segment : bool, default False
-        If True, split the data into contiguous segments and resample each
-        segment on its own, so no values are interpolated across a gap. A gap
-        is a time step that differs from the sampling period by more than
-        ``config.tolerance`` (3 sampling periods). Existing 'data_segment_nr'
-        boundaries are kept. Adds or updates the 'data_segment_nr' column.
-        If False and data is non-contiguous with validate_contiguous=True,
-        raises ValueError.
+        If True, automatically split non-contiguous data into segments and
+        process each. Adds 'data_segment_nr' column to output. If False and
+        data is non-contiguous with validate_contiguous=True, raises
+        ValueError.
     max_segment_gap_s : float, optional
-        Ignored. Kept for backwards compatibility: auto_segment now splits at
-        every gap.
+        Maximum gap (seconds) before starting new segment. Used when auto_segment=True.
+        Defaults to IMUConfig.max_segment_gap_s (1.5s).
     min_segment_length_s : float, optional
         Minimum segment length (seconds) to keep. Used when auto_segment=True.
         Defaults to IMUConfig.min_segment_length_s (1.5s).
 
     Returns
     -------
-    tuple[pd.DataFrame, IMUConfig | PPGConfig]
-        Resampled DataFrame and the config with the detected sampling
-        frequency set. If auto_segment=True and the data has gaps or a
-        'data_segment_nr' column, the DataFrame includes 'data_segment_nr'
-        identifying each contiguous data segment.
+    pd.DataFrame
+        Resampled DataFrame. If auto_segment=True and multiple segments found,
+        includes 'data_segment_nr' column identifying each contiguous data segment.
 
     Raises
     ------
@@ -83,20 +77,19 @@ def resample_data(
 
     Examples
     --------
-    # Resample to the detected sampling frequency
-    config = IMUConfig()
-    df_resampled, config = resample_data(df, config)
+    # Auto-detection mode
+    df_resampled = resample_data(df, resampling_frequency=100)
 
-    # Resample selected columns to 100 Hz
-    config = IMUConfig()
-    config.resampling_frequency = 100
-    df_resampled, config = resample_data(
-        df, config, values_column_names=['accelerometer_x', 'accelerometer_y']
+    # Explicit mode
+    df_resampled = resample_data(
+        df, time_column='time', values_column_names=['acc_x', 'acc_y'],
+        sampling_frequency=128, resampling_frequency=100
     )
 
-    # Resample each contiguous segment on its own
-    df_segmented, config = resample_data(
-        df, IMUConfig(), auto_segment=True, min_segment_length_s=3.0
+    # Auto-segmentation mode
+    df_segmented = resample_data(
+        df, resampling_frequency=100, auto_segment=True,
+        max_segment_gap_s=2.0, min_segment_length_s=3.0
     )
     """
     df = df.copy()
@@ -110,7 +103,7 @@ def resample_data(
         values_column_names = [
             col
             for col in numeric_columns
-            if col != config.time_colname and col != DataColumns.DATA_SEGMENT_NR
+            if col != config.time_colname and col != "data_segment_nr"
         ]
         if not values_column_names:
             raise ValueError("No numeric columns found for resampling")
@@ -149,11 +142,11 @@ def resample_data(
     # Check contiguity
     expected_interval = 1 / config.sampling_frequency
     timestamp_diffs = np.diff(time_abs_array)
-    is_gap = np.abs(timestamp_diffs - expected_interval) > config.tolerance
-    is_contiguous = not np.any(is_gap)
-    has_data_segments = DataColumns.DATA_SEGMENT_NR in df.columns
+    is_contiguous = not np.any(
+        np.abs(timestamp_diffs - expected_interval) > config.tolerance
+    )
 
-    if not is_contiguous or (auto_segment and has_data_segments):
+    if not is_contiguous:
         if validate_contiguous and not auto_segment:
             raise ValueError(
                 "Time array is not contiguous. Consider enabling automatic "
@@ -161,36 +154,49 @@ def resample_data(
                 "disable contiguity validation to interpolate over gaps."
             )
         elif auto_segment:
-            logger.info("Splitting data into contiguous segments...")
+            # Split into segments
+            logger.info("Non-contiguous data detected. Auto-segmenting...")
 
-            # Split at every gap, so no segment is interpolated across one
-            starts_segment = np.concatenate([[False], is_gap])
-            if has_data_segments:
-                segment_nrs = df[DataColumns.DATA_SEGMENT_NR].to_numpy()
-                starts_segment[1:] |= segment_nrs[1:] != segment_nrs[:-1]
-            df[DataColumns.DATA_SEGMENT_NR] = starts_segment.cumsum() + 1
+            # Create segments based on gaps
+            segment_array = create_segments(
+                time_array=time_abs_array,
+                max_segment_gap_s=max_segment_gap_s,
+            )
+            df["data_segment_nr"] = segment_array
 
             # Discard segments that are too short
             df = discard_segments(
                 df=df,
-                segment_nr_colname=DataColumns.DATA_SEGMENT_NR,
+                segment_nr_colname="data_segment_nr",
                 min_segment_length_s=min_segment_length_s,
                 fs=int(config.sampling_frequency),
                 format="timestamps",
             )
 
+            n_segments = df["data_segment_nr"].nunique()
+            segment_durations = []
+            for seg_nr in df["data_segment_nr"].unique():
+                seg_df = df[df["data_segment_nr"] == seg_nr]
+                duration = (
+                    seg_df[config.time_colname].iloc[-1]
+                    - seg_df[config.time_colname].iloc[0]
+                )
+                segment_durations.append(f"{duration:.1f}s")
+            logger.info(
+                f"Created {n_segments} segments: {', '.join(segment_durations)}"
+            )
+
             # Resample each segment independently
             resampled_segments = []
-            segment_durations = []
-            for seg_nr, seg_df in df.groupby(DataColumns.DATA_SEGMENT_NR, sort=False):
+            for seg_nr in df["data_segment_nr"].unique():
+                seg_df = df[df["data_segment_nr"] == seg_nr].copy()
                 seg_time = np.array(seg_df[config.time_colname])
-                segment_durations.append(f"{seg_time[-1] - seg_time[0]:.1f}s")
                 seg_values = np.array(seg_df[values_column_names])
 
-                # Same time grid as the contiguous path below
-                t_resampled = np.arange(
-                    seg_time[0], seg_time[-1], 1 / config.resampling_frequency
-                )
+                # Resample this segment
+                duration = seg_time[-1] - seg_time[0]
+                n_samples = int(np.round(duration * config.resampling_frequency)) + 1
+                t_resampled = np.linspace(seg_time[0], seg_time[-1], n_samples)
 
                 interpolation_kind = "cubic" if len(seg_time) > 3 else "linear"
                 interpolator = interp1d(
@@ -207,45 +213,36 @@ def resample_data(
                     resampled_values, columns=values_column_names
                 )
                 df_seg_resampled[config.time_colname] = t_resampled
-                df_seg_resampled[DataColumns.DATA_SEGMENT_NR] = seg_nr
+                df_seg_resampled["data_segment_nr"] = seg_nr
 
                 # Copy non-numeric columns from first row of segment
                 for column in seg_df.columns:
                     if (
                         column not in df_seg_resampled.columns
-                        and column != DataColumns.DATA_SEGMENT_NR
+                        and column != "data_segment_nr"
                     ):
                         df_seg_resampled[column] = seg_df[column].iloc[0]
 
                 resampled_segments.append(df_seg_resampled)
-
-            logger.info(
-                f"Created {len(resampled_segments)} segments: "
-                f"{', '.join(segment_durations)}"
-            )
 
             # Concatenate all segments
             df_resampled = pd.concat(resampled_segments, ignore_index=True)
 
             # Ensure correct column order
             resampled_columns = (
-                [config.time_colname]
-                + values_column_names
-                + [DataColumns.DATA_SEGMENT_NR]
+                [config.time_colname] + values_column_names + ["data_segment_nr"]
             )
             other_cols = [
                 col for col in df_resampled.columns if col not in resampled_columns
             ]
             df_resampled = df_resampled[resampled_columns + other_cols]
 
-            config._set_sampling_frequency_detected(config.resampling_frequency)
-
             logger.info(
                 f"Resampled: {len(df)} -> {len(df_resampled)} rows at "
                 f"{config.resampling_frequency} Hz"
             )
 
-            return df_resampled, config
+            return df_resampled
 
         elif not validate_contiguous:
             logger.warning(
@@ -364,42 +361,6 @@ def butterworth_filter(
         raise ValueError("Data must be either 1D or 2D.")
 
 
-def butterworth_filter_per_segment(
-    data: np.ndarray,
-    segment_nrs: pd.Series | None,
-    **filter_kwargs,
-) -> np.ndarray:
-    """
-    Applies `butterworth_filter` to each contiguous data segment on its own,
-    so the filter never runs across a recording gap.
-
-    Parameters
-    ----------
-    data : np.ndarray
-        The sensor data to be filtered, with rows in time order.
-    segment_nrs : pd.Series or None
-        The data segment number of each row. If None, `data` is filtered as
-        one segment.
-    **filter_kwargs
-        Passed to `butterworth_filter`.
-
-    Returns
-    -------
-    np.ndarray
-        The filtered sensor data, with the same shape as `data`.
-    """
-    if segment_nrs is None:
-        return butterworth_filter(data=data, **filter_kwargs)
-
-    segment_starts = np.flatnonzero(np.diff(segment_nrs.to_numpy())) + 1
-    return np.concatenate(
-        [
-            butterworth_filter(data=segment_data, **filter_kwargs)
-            for segment_data in np.split(data, segment_starts)
-        ]
-    )
-
-
 def preprocess_imu_data(
     df: pd.DataFrame,
     config: IMUConfig,
@@ -456,13 +417,19 @@ def preprocess_imu_data(
     else:
         raise ("Sensor should be either accelerometer, gyroscope, or both")
 
+    # Skip resampling if already at target frequency or if data has been pre-segmented
+    validate_contiguous = True
+
+    if "data_segment_nr" in df.columns:
+        # Data has been pre-segmented, skip contiguity validation
+        validate_contiguous = False
+
     # Resample the data to the specified frequency
     df, config = resample_data(
         df=df,
         values_column_names=values_colnames,
         config=config,
-        auto_segment=DataColumns.DATA_SEGMENT_NR in df.columns,
-        min_segment_length_s=config.min_segment_length_s,
+        validate_contiguous=validate_contiguous,
     )
 
     # Invert the IMU data if the watch was worn on the right wrist
@@ -490,9 +457,8 @@ def preprocess_imu_data(
 
         # Apply filters in a loop
         for passband, filter_config in filter_renaming_configs.items():
-            filtered_data = butterworth_filter_per_segment(
+            filtered_data = butterworth_filter(
                 data=accel_data,
-                segment_nrs=df.get(DataColumns.DATA_SEGMENT_NR),
                 order=config.filter_order,
                 cutoff_frequency=config.lower_cutoff_frequency,
                 passband=passband,
@@ -506,8 +472,8 @@ def preprocess_imu_data(
 
     # Preserve data_segment_nr column if it exists (needed for split_by_gaps)
     columns_to_keep = [config.time_colname, *values_colnames]
-    if DataColumns.DATA_SEGMENT_NR in df.columns:
-        columns_to_keep.append(DataColumns.DATA_SEGMENT_NR)
+    if "data_segment_nr" in df.columns:
+        columns_to_keep.append("data_segment_nr")
 
     df = df[columns_to_keep]
 
@@ -589,12 +555,13 @@ def preprocess_ppg_data(
         )
 
         # Resample accelerometer data
+        # Skip contiguity validation if data has been pre-segmented
+        validate_contiguous_acc = "data_segment_nr" not in df_acc_overlapping.columns
         df_acc_proc, imu_config = resample_data(
             df=df_acc_overlapping,
             values_column_names=list(imu_config.d_channels_accelerometer.keys()),
             config=imu_config,
-            auto_segment=DataColumns.DATA_SEGMENT_NR in df_acc_overlapping.columns,
-            min_segment_length_s=imu_config.min_segment_length_s,
+            validate_contiguous=validate_contiguous_acc,
         )
 
         # Extract accelerometer data for filtering
@@ -610,9 +577,8 @@ def preprocess_ppg_data(
 
         # Apply filters in a loop
         for passband, filter_config in filter_renaming_configs.items():
-            filtered_data = butterworth_filter_per_segment(
+            filtered_data = butterworth_filter(
                 data=accel_data,
-                segment_nrs=df_acc_proc.get(DataColumns.DATA_SEGMENT_NR),
                 order=imu_config.filter_order,
                 cutoff_frequency=imu_config.lower_cutoff_frequency,
                 passband=passband,
@@ -626,11 +592,13 @@ def preprocess_ppg_data(
         df_ppg_overlapping = df_ppg
 
     # Resample PPG data
+    # Skip contiguity validation if data has been pre-segmented
+    validate_contiguous_ppg = "data_segment_nr" not in df_ppg_overlapping.columns
     df_ppg_proc, ppg_config = resample_data(
         df=df_ppg_overlapping,
         values_column_names=list(ppg_config.d_channels_ppg.keys()),
         config=ppg_config,
-        auto_segment=DataColumns.DATA_SEGMENT_NR in df_ppg_overlapping.columns,
+        validate_contiguous=validate_contiguous_ppg,
     )
 
     # Extract accelerometer data for filtering
@@ -643,9 +611,8 @@ def preprocess_ppg_data(
 
     # Apply filters in a loop
     for passband, filter_config in filter_renaming_configs.items():
-        filtered_data = butterworth_filter_per_segment(
+        filtered_data = butterworth_filter(
             data=ppg_data,
-            segment_nrs=df_ppg_proc.get(DataColumns.DATA_SEGMENT_NR),
             order=ppg_config.filter_order,
             cutoff_frequency=[
                 ppg_config.lower_cutoff_frequency,

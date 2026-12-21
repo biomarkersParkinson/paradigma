@@ -92,8 +92,8 @@ def run_paradigma(
         list[tuple[float, float] | list[float] | str] | None
     ) = None,
     split_by_gaps: bool = False,
-    max_gap_seconds: float = 1.5,
-    min_segment_seconds: float = 1.5,
+    max_gap_seconds: float | None = None,
+    min_segment_seconds: float | None = None,
     imu_config: IMUConfig | None = None,
     ppg_config: PPGConfig | None = None,
     gait_config: GaitConfig | None = None,

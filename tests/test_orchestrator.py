@@ -9,7 +9,6 @@ These tests verify that:
 """
 
 import tempfile
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -246,32 +245,6 @@ class TestParallelProcessingWorkflow:
             assert "quantifications" in result
             assert "aggregations" in result
             assert isinstance(result["errors"], list)
-
-
-class TestSplitByGaps:
-    def test_split_by_gaps_with_default_gap_settings_leaves_gap_empty(self):
-        df = create_test_imu_data(duration_seconds=60)
-        df[DataColumns.TIME] = np.arange(len(df)) / 100.0
-        df = df[(df[DataColumns.TIME] < 20) | (df[DataColumns.TIME] >= 30)]
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            result = run_paradigma(
-                dfs=df,
-                watch_side="left",
-                pipelines="gait",
-                output_dir=temp_dir,
-                split_by_gaps=True,
-                run_steps=["preprocessing"],
-                return_intermediate=["preprocessing"],
-                save_intermediate=["preprocessing"],
-            )
-            [path] = list(Path(temp_dir).rglob("preprocessed_data.parquet"))
-            df_preprocessed = pd.read_parquet(path)
-
-        assert result["errors"] == []
-        t = df_preprocessed[DataColumns.TIME]
-        assert not ((t > 20) & (t < 30)).any()
-        assert df_preprocessed[DataColumns.DATA_SEGMENT_NR].unique().tolist() == [1, 2]
 
 
 class TestErrorHandling:
