@@ -397,8 +397,7 @@ def test_data_segment_nr_preserved():
 # Boundary tolerance, so a window [start, end) on the sample grid is exact
 WINDOW_EDGE_TOL_S = 1e-9
 
-# Each gap pair removes zero net velocity and ends at sine phase 0 or 0.5, so
-# the PCA mean is unchanged and every piece's angle keeps one sign.
+# Gap pairs remove zero net velocity and end at sine phase 0 or 0.5
 INNER_GAPS_S = [((5.25, 6.0), (12.25, 12.5)), ((4.6, 5.0), (14.1, 14.5))]
 
 
@@ -473,8 +472,7 @@ def test_filtered_arm_swing_detrends_across_other_arm_activity(gaps_s):
 
     assert list(segment_meta["per_segment"]) == [1]
     assert len(rom_gap) < len(rom_no_gap)
-    # The sensor data under other arm activity keeps the detrending two-sided,
-    # so swings next to it keep their full RoM
+    # Two-sided detrending keeps the full RoM next to other arm activity
     assert rom_gap.min() >= np.median(rom_no_gap) - 0.5
     assert rom_gap.max() <= rom_no_gap.max() + 0.5
 
@@ -490,8 +488,7 @@ def test_filtered_arm_swing_ignores_peaks_inside_other_arm_activity(gaps_s):
     rom_clean = compute_rom(df_clean, fs=fs)
     rom_burst = compute_rom(df_burst, fs=fs)
 
-    # A 3 Hz burst averages out over the 1 s window, so it barely changes the
-    # detrending; a net rotation is covered by the test below
+    # The burst leaves a net rotation, so the swing at each gap edge may change
     assert rom_burst.max() <= rom_clean.max() + 0.5
     assert len(rom_burst) >= len(rom_clean) - 2 * len(gaps_s)
     assert rom_burst.min() >= np.median(rom_clean) - 1.5
@@ -508,8 +505,7 @@ def test_filtered_arm_swing_net_rotation_changes_only_swings_at_gap_edges(gaps_s
     rom_clean = compute_rom(df_clean, fs=fs)
     rom_rotation = compute_rom(df_rotation, fs=fs)
 
-    # A net rotation shifts the moving average up to 0.5 s into the kept
-    # samples, so only the swing at each gap edge can change or be lost
+    # The moving average reaches only 0.5 s into the kept samples
     changed = (rom_rotation - np.median(rom_clean)).abs() > 0.5
     assert changed.sum() <= 2 * len(gaps_s)
     assert len(rom_rotation) >= len(rom_clean) - 2 * len(gaps_s)
@@ -547,8 +543,7 @@ def test_filtered_arm_swing_never_bridges_missing_samples():
 
 def test_filtered_arm_swing_segment_numbers_and_metadata():
     fs = 100
-    # Gait 0-10 s and 15-40 s; other arm activity leaves 0-2 s, 4-5 s (too
-    # short), 15-17 s and 20-40 s
+    # Quantified: 0-2 s, 15-17 s and 20-40 s; 4-5 s is too short
     df = mark_other_arm_activity(
         create_sine_arm_swing_data(gaps_s=((10.0, 15.0),), fs=fs, duration_s=40),
         ((2.0, 4.0), (5.0, 10.0), (17.0, 20.0)),

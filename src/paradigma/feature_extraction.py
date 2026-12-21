@@ -711,10 +711,6 @@ def compute_angle(time_array: np.ndarray, velocity_array: np.ndarray) -> np.ndar
         The estimated angle based on the cumulative trapezoidal integration
         of the angular velocity.
     """
-    # No absolute value: the angle oscillates around the integration start
-    # value, and taking abs() folds it at every zero crossing, which
-    # under-estimates the range of motion. Drift is removed afterwards by
-    # remove_moving_average_angle (Warmerdam et al., 2020, Sensors 20:5963).
     return cumulative_trapezoid(y=velocity_array, x=time_array, initial=0)
 
 
@@ -830,9 +826,7 @@ def extract_angle_extremes(
                     i_pks -= 1
                 i_pks += 1
 
-    # The loop above stops once either list is exhausted, so consecutive
-    # extrema of the same type can remain at the end of the segment. Merge
-    # any remaining same-type neighbours, keeping the more extreme one.
+    # The loop above can leave same-type extrema at the segment end
     minima_set = {int(i) for i in minima_indices}
     merged: list[int] = []
     for idx in sorted(int(i) for i in np.concatenate([minima_indices, maxima_indices])):

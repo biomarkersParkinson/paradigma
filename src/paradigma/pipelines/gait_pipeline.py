@@ -457,8 +457,8 @@ def quantify_arm_swing(
         A DataFrame containing the raw sensor data of predicted gait
         timestamps. If filtered is True, it should include a column for
         predicted no other arm activity based on a fitted threshold. Pass
-        all gait rows, also those with other arm activity: the function
-        needs them to detrend the angle.
+        all gait rows, including those with other arm activity: they are
+        needed to detrend the angle.
 
     fs : int
         The sampling frequency of the sensor data.
@@ -501,9 +501,7 @@ def quantify_arm_swing(
     if gait_segment_categories is None:
         gait_segment_categories = [(0, 20), (20, float("inf"))]
 
-    # Keep only the used columns, so the copies below stay small. Group
-    # consecutive timestamps into segments, with new segments starting after a
-    # pre-specified gap. Segments are made based on predicted gait
+    # Keep only the used columns, so the copies below stay small
     used_columns = [
         DataColumns.TIME,
         DataColumns.GYROSCOPE_Y,
@@ -541,8 +539,7 @@ def quantify_arm_swing(
     time_array = df[DataColumns.TIME].to_numpy()
     gait_segment_nrs = df["unfiltered_segment_nr"].to_numpy()
 
-    # Segment number of each quantified sample; 0 for samples that only feed
-    # the angle (other arm activity, or a too short filtered segment)
+    # Segment number 0 marks samples that feed the angle but give no swings
     if filtered:
         kept_rows = np.flatnonzero(
             df[DataColumns.PRED_NO_OTHER_ARM_ACTIVITY].to_numpy() == 1
@@ -587,8 +584,7 @@ def quantify_arm_swing(
             start_dt + timedelta(seconds=float(quantified_time_array.max() + 1 / fs))
         ).isoformat()
 
-    # The PCA is fitted on the quantified samples and applied to all gait
-    # samples, whose angle also feeds the detrending of the quantified ones
+    # Fit the PCA on quantified samples; project all, as all feed the detrending
     velocity_array = pca_transform_gyroscope(
         df=df,
         y_gyro_colname=DataColumns.GYROSCOPE_Y,

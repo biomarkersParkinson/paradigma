@@ -57,8 +57,7 @@ def _assert_kept_extrema_are_most_extreme_candidates(x, extrema, minima):
 
 @pytest.mark.parametrize("phase", [0.0, np.pi / 4, np.pi / 2, np.pi])
 def test_range_of_motion_independent_of_start_phase(phase):
-    """A 1 Hz swing with a true 40 deg range gives ~40 deg whatever the phase
-    at segment start (previously ~20 deg when starting mid-swing)."""
+    """A 1 Hz swing with a true 40 deg range gives ~40 deg at every start phase."""
     t = np.arange(0, 20, 1 / FS)
     amplitude = 20.0  # half range, so the true range of motion is 40 deg
     angle_true = amplitude * np.sin(2 * np.pi * 1.0 * t + phase)
@@ -80,8 +79,6 @@ def test_compute_angle_keeps_sign():
 
 
 def test_extrema_alternate_including_segment_end():
-    """No two consecutive extrema of the same type, also at the end of the
-    segment (previously the alternation loop stopped early)."""
     for x in _random_swing_signals():
         extrema, minima, _ = extract_angle_extremes(x, FS)
         is_min = [e in set(minima) for e in extrema]
@@ -89,7 +86,6 @@ def test_extrema_alternate_including_segment_end():
 
 
 def test_kept_extrema_are_the_most_extreme_candidates():
-    """Merging same-type neighbours never keeps the weaker of two peaks."""
     for x in _random_swing_signals():
         extrema, minima, _ = extract_angle_extremes(x, FS)
         _assert_kept_extrema_are_most_extreme_candidates(x, extrema, set(minima))
