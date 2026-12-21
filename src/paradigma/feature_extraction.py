@@ -657,6 +657,7 @@ def pca_transform_gyroscope(
     df: pd.DataFrame,
     y_gyro_colname: str,
     z_gyro_colname: str,
+    fit_mask: np.ndarray | None = None,
 ) -> np.ndarray:
     """
     Perform principal component analysis (PCA) on gyroscope data to estimate velocity.
@@ -669,6 +670,9 @@ def pca_transform_gyroscope(
         The column name for the y-axis gyroscope data.
     z_gyro_colname : str
         The column name for the z-axis gyroscope data.
+    fit_mask : np.ndarray, optional
+        Boolean array selecting the rows the PCA is fitted on. All rows are
+        transformed. If None, the PCA is fitted on all rows.
 
     Returns
     -------
@@ -679,9 +683,8 @@ def pca_transform_gyroscope(
     y_gyro_array = df[y_gyro_colname].to_numpy()
     z_gyro_array = df[z_gyro_colname].to_numpy()
 
-    # Fit PCA
-    fit_data = np.column_stack((y_gyro_array, z_gyro_array))
-    full_data = fit_data
+    full_data = np.column_stack((y_gyro_array, z_gyro_array))
+    fit_data = full_data if fit_mask is None else full_data[fit_mask]
 
     pca = PCA(n_components=2, svd_solver="auto", random_state=22)
     pca.fit(fit_data)

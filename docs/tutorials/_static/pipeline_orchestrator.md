@@ -80,7 +80,7 @@ to be computed across all files.
 ```python
 path_to_ppg_data = Path('../../example_data/verily/ppg')
 
-dfs_ppg = load_data_files(
+dfs_ppg, _ = load_data_files(
     data_path=path_to_ppg_data,
     file_patterns='json'
 )
@@ -94,16 +94,16 @@ print(f"\nFirst 5 rows of {list(dfs_ppg.keys())[0]}:")
 dfs_ppg[list(dfs_ppg.keys())[0]].head()
 ```
 
-    INFO: Found 2 data files in ..\..\example_data\verily\ppg
+    INFO: Found 2 data files in ../../example_data/verily/ppg
 
 
-    INFO: Loading TSDF data from ..\..\example_data\verily\ppg with prefix 'ppg_segment0001'
+    INFO: Loading TSDF data from ../../example_data/verily/ppg with prefix 'ppg_segment0001'
 
 
     INFO: Loaded TSDF data: 1029375 rows, 2 columns
 
 
-    INFO: Loading TSDF data from ..\..\example_data\verily\ppg with prefix 'ppg_segment0002'
+    INFO: Loading TSDF data from ../../example_data/verily/ppg with prefix 'ppg_segment0002'
 
 
     INFO: Loaded TSDF data: 2214450 rows, 2 columns
@@ -384,7 +384,7 @@ if results['errors']:
 # Load prepared IMU data
 path_to_imu_data = Path('../../example_data/verily/imu')
 
-dfs_imu = load_data_files(
+dfs_imu, start_dt = load_data_files(
     data_path=path_to_imu_data,
     file_patterns='json'
 )
@@ -479,17 +479,33 @@ dfs_imu[list(dfs_imu.keys())[0]].head()
 
 
 
+**Note:** For computing the aggregated tremor measures, only the hours between 8 am and 10 pm, and days with at least 10 hours of data are included by default. If you would like to aggregate over all available data, you can set the specific parameters of the configuration object the `None` (see the example below).
+
 
 ```python
 # Run gait and tremor analysis on the prepared data
 # Using custom output directory
+
+# If you want to aggregate over all available data
+# for the tremor analysis, set the following parameters to None.
+# You can also set them to your desired values.
+
+# from paradigma.config import TremorConfig
+# tremor_config = TremorConfig()
+# tremor_config.select_hours_start = None # '8:00' by default
+# tremor_config.select_hours_end = None # '22:00' by default
+# tremor_config.min_hours_per_day = None # 10 by default
+
 results_multi_pipeline = run_paradigma(
     output_dir=Path('./output_multi'),
     dfs=dfs_imu,                        # Pre-loaded data
+    start_dt=start_dt,                  # Start datetime for each file
     skip_preparation=True,              # Data is already prepared
     # Multiple pipelines (list format)
     pipelines=['gait', 'tremor'],
     watch_side='left',                  # Required for gait analysis
+    # tremor_config = tremor_config,    # Uncomment if you want to adjust
+                                        # the default tremor configuration
     # Store quantifications only
     save_intermediate=['quantification'],
     logging_level=logging.WARNING       # Only show warnings and errors
@@ -558,24 +574,24 @@ print(f"   Metadata: {tremor_meta}")
 
     Detailed Results Analysis:
 
-    Filtered arm swing quantification (5436 swings):
+    Filtered arm swing quantification (5006 swings):
        Columns: ['gait_segment_nr', 'range_of_motion', 'peak_velocity', 'file_key']... (4 total)
        Files: ['imu_segment0001' 'imu_segment0002']
 
-    Unfiltered arm swing quantification (12034 'swings'):
+    Unfiltered arm swing quantification (11734 'swings'):
 
     Filtered gait aggregation:
        Gait segment categories: ['0_20', '20_inf']
        Aggregates for 0-20s segments: ['duration_s', 'median_range_of_motion', '95p_range_of_motion', 'median_cov_range_of_motion', 'mean_cov_range_of_motion', 'median_peak_velocity', '95p_peak_velocity', 'median_cov_peak_velocity', 'mean_cov_peak_velocity']
-       First filtered gait segment: {'start_s': 2221.71, 'end_s': 2230.649900990099, 'duration_s': 8.94059405940594, 'unfiltered_duration_s': 12.653465346534654, 'segment_categories': ['0_20']}
+       First filtered gait segment: {'start_s': 2221.71, 'end_s': 2230.649900990099, 'duration_s': 8.94059405940594, 'unfiltered_duration_s': 12.653465346534654, 'segment_categories': ['0_20'], 'start_dt': '2019-08-20T11:16:17.710000+00:00', 'end_dt': '2019-08-20T11:16:26.649901+00:00'}
 
     Tremor quantification (27056 windows):
-       Columns: ['time', 'pred_arm_at_rest', 'pred_tremor_checked', 'tremor_power', 'file_key']... (5 total)
+       Columns: ['time', 'pred_arm_at_rest', 'pred_tremor_checked', 'tremor_power', 'time_dt']... (6 total)
        Files: ['imu_segment0001' 'imu_segment0002']
 
     Tremor aggregation (4 time ranges):
        Aggregates: ['perc_windows_tremor', 'median_tremor_power', 'modal_tremor_power', '90p_tremor_power']
-       Metadata: {'nr_valid_days': 1, 'nr_windows_total': 27056, 'nr_windows_rest': 18763}
+       Metadata: {'nr_valid_days': 1, 'nr_windows_total': 10906, 'nr_windows_rest': 7047}
 
 
 ## 3. Raw Data Processing
@@ -690,14 +706,14 @@ results_end_to_end['quantifications'][pipeline]['filtered'].head()
       },
       "20_inf": {
         "duration_s": 18.0,
-        "median_range_of_motion": 7.182233339196239,
-        "95p_range_of_motion": 27.529007915195255,
-        "median_cov_range_of_motion": 0.19564530259481105,
-        "mean_cov_range_of_motion": 0.2725453668861871,
-        "median_peak_velocity": 52.92434205521389,
-        "95p_peak_velocity": 258.93016146092725,
-        "median_cov_peak_velocity": 0.23137490496592453,
-        "mean_cov_peak_velocity": 0.2872492141424207
+        "median_range_of_motion": 5.095717431317176,
+        "95p_range_of_motion": 29.21234329154484,
+        "median_cov_range_of_motion": 0.24523913932556354,
+        "mean_cov_range_of_motion": 0.2797569334793512,
+        "median_peak_velocity": 41.67029907976892,
+        "95p_peak_velocity": 257.75817981025995,
+        "median_cov_peak_velocity": 0.2586850078956805,
+        "mean_cov_peak_velocity": 0.2818358061892183
       }
     }
 
@@ -705,25 +721,25 @@ results_end_to_end['quantifications'][pipeline]['filtered'].head()
     {
       "0_20": {
         "duration_s": 33.0,
-        "median_range_of_motion": 18.021256889774918,
-        "95p_range_of_motion": 48.986734305019844,
-        "median_cov_range_of_motion": 0.6876868388869998,
-        "mean_cov_range_of_motion": 0.721209392730354,
-        "median_peak_velocity": 85.1271519261023,
-        "95p_peak_velocity": 200.24091393958028,
-        "median_cov_peak_velocity": 0.4509692493413288,
-        "mean_cov_peak_velocity": 0.5755534586600688
+        "median_range_of_motion": 13.515183886578166,
+        "95p_range_of_motion": 48.55337347814084,
+        "median_cov_range_of_motion": 0.7871491617460673,
+        "mean_cov_range_of_motion": 0.7996244768620936,
+        "median_peak_velocity": 84.97713094777997,
+        "95p_peak_velocity": 176.32160847287574,
+        "median_cov_peak_velocity": 0.6388754036166315,
+        "mean_cov_peak_velocity": 0.6921733142535125
       },
       "20_inf": {
         "duration_s": 238.5,
-        "median_range_of_motion": 38.25306451727731,
-        "95p_range_of_motion": 67.37535941984774,
-        "median_cov_range_of_motion": 0.4132725188180793,
-        "mean_cov_range_of_motion": 0.4468700296741521,
-        "median_peak_velocity": 153.1405489705395,
-        "95p_peak_velocity": 221.23828397076485,
-        "median_cov_peak_velocity": 0.34037878524240156,
-        "mean_cov_peak_velocity": 0.3860157786145167
+        "median_range_of_motion": 45.816479441651474,
+        "95p_range_of_motion": 68.68244827454917,
+        "median_cov_range_of_motion": 0.3761244344203412,
+        "mean_cov_range_of_motion": 0.4748838215451236,
+        "median_peak_velocity": 153.04757051390027,
+        "95p_peak_velocity": 222.8565511679646,
+        "median_cov_peak_velocity": 0.33181229825501707,
+        "mean_cov_peak_velocity": 0.38484748860453194
       }
     }
 
@@ -747,32 +763,32 @@ results_end_to_end['quantifications'][pipeline]['filtered'].head()
     <tr>
       <th>0</th>
       <td>1</td>
-      <td>17.182270</td>
-      <td>136.030218</td>
+      <td>24.573771</td>
+      <td>181.524445</td>
     </tr>
     <tr>
       <th>1</th>
       <td>1</td>
-      <td>22.832489</td>
-      <td>181.524445</td>
-    </tr>
-    <tr>
-      <th>2</th>
-      <td>1</td>
-      <td>23.181810</td>
+      <td>25.364896</td>
       <td>283.032602</td>
     </tr>
     <tr>
-      <th>3</th>
+      <th>2</th>
       <td>1</td>
       <td>29.694767</td>
       <td>253.460914</td>
     </tr>
     <tr>
+      <th>3</th>
+      <td>1</td>
+      <td>28.622714</td>
+      <td>221.580715</td>
+    </tr>
+    <tr>
       <th>4</th>
       <td>1</td>
-      <td>29.392093</td>
-      <td>221.580715</td>
+      <td>33.506007</td>
+      <td>218.685706</td>
     </tr>
   </tbody>
 </table>
@@ -831,13 +847,14 @@ column names, but timestamps are non-contiguous.
 # Load Gait-up Physilog data with non-contiguous timestamps
 path_to_physilog_data = Path('../../example_data/gait_up_physilog')
 
-dfs_physilog = load_data_files(
+dfs_physilog, _ = load_data_files(
     data_path=path_to_physilog_data,
     file_patterns='parquet'
 )
 
 print(f"Loaded {len(dfs_physilog)} Gait-up Physilog file(s):")
-for filename, df in dfs_physilog.items():
+for filename in list(dfs_physilog.keys()):
+    df = dfs_physilog[filename]
     n_samples = len(df)
     n_cols = len(df.columns)
     print(f"  - {filename}: {n_samples} samples, {n_cols} columns")
@@ -921,12 +938,9 @@ filtered_gait_df.head()
     WARNING: Time column has irregular sampling
 
 
-    WARNING: Data is not contiguous but validation is disabled. Interpolating over gaps.
+    Number of detected gait segments: 49
 
-
-    Number of detected gait segments: 47
-
-    Number of arm swings: 1782
+    Number of arm swings: 1701
     Individual arm swings:
 
 
@@ -941,38 +955,44 @@ filtered_gait_df.head()
       <th>gait_segment_nr</th>
       <th>range_of_motion</th>
       <th>peak_velocity</th>
+      <th>data_segment_nr</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <th>0</th>
       <td>1</td>
-      <td>14.175549</td>
-      <td>40.844875</td>
+      <td>15.630865</td>
+      <td>40.860051</td>
+      <td>1</td>
     </tr>
     <tr>
       <th>1</th>
       <td>2</td>
-      <td>13.590119</td>
-      <td>21.436342</td>
+      <td>13.592534</td>
+      <td>21.398907</td>
+      <td>1</td>
     </tr>
     <tr>
       <th>2</th>
       <td>2</td>
-      <td>20.877245</td>
-      <td>102.735568</td>
+      <td>20.881055</td>
+      <td>102.749825</td>
+      <td>1</td>
     </tr>
     <tr>
       <th>3</th>
       <td>2</td>
-      <td>16.709358</td>
-      <td>48.634776</td>
+      <td>16.711431</td>
+      <td>48.656737</td>
+      <td>1</td>
     </tr>
     <tr>
       <th>4</th>
       <td>2</td>
-      <td>6.744359</td>
-      <td>26.217534</td>
+      <td>11.935110</td>
+      <td>26.226800</td>
+      <td>1</td>
     </tr>
   </tbody>
 </table>
