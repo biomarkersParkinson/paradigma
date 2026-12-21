@@ -5,11 +5,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.signal import find_peaks
 
 import paradigma.pipelines.gait_pipeline as gait_pipeline
 from paradigma.config import GaitConfig, IMUConfig
 from paradigma.constants import DataColumns
-from paradigma.feature_extraction import pca_transform_gyroscope
+from paradigma.feature_extraction import (
+    compute_angle,
+    compute_range_of_motion,
+    extract_angle_extremes,
+    pca_transform_gyroscope,
+    remove_moving_average_angle,
+)
 from paradigma.orchestrator import run_paradigma
 from paradigma.util import aggregate_parameter
 
@@ -23,6 +30,11 @@ try:
     HAS_TESTING_UTILS = True
 except ImportError:
     HAS_TESTING_UTILS = False
+
+
+FS = 100
+# Mirrors the peak prominence hard-coded in extract_angle_extremes
+PEAK_PROMINENCE_DEG = 2
 
 
 def create_test_gait_data(duration_minutes=2):
@@ -425,7 +437,7 @@ def create_sine_arm_swing_data(gaps_s=(), fs=100, duration_s=20, amplitude=100.0
 
 @pytest.mark.parametrize("gaps_s", INNER_GAPS_S)
 def test_arm_swing_gap_inside_segment_yields_no_swing_across_the_gap(gaps_s):
-    fs = 100
+    fs = FS
     df_no_gap = create_sine_arm_swing_data(fs=fs)
     df_gap = create_sine_arm_swing_data(gaps_s=gaps_s, fs=fs)
 
@@ -462,7 +474,7 @@ def mark_other_arm_activity(df, gaps_s, burst_amplitude=0.0):
 
 @pytest.mark.parametrize("gaps_s", INNER_GAPS_S)
 def test_filtered_arm_swing_detrends_across_other_arm_activity(gaps_s):
-    fs = 100
+    fs = FS
     df_no_gap = mark_other_arm_activity(create_sine_arm_swing_data(fs=fs), ())
     df_gap = mark_other_arm_activity(create_sine_arm_swing_data(fs=fs), gaps_s)
 
@@ -479,7 +491,7 @@ def test_filtered_arm_swing_detrends_across_other_arm_activity(gaps_s):
 
 @pytest.mark.parametrize("gaps_s", INNER_GAPS_S)
 def test_filtered_arm_swing_ignores_peaks_inside_other_arm_activity(gaps_s):
-    fs = 100
+    fs = FS
     df_clean = mark_other_arm_activity(create_sine_arm_swing_data(fs=fs), gaps_s)
     df_burst = mark_other_arm_activity(
         create_sine_arm_swing_data(fs=fs), gaps_s, burst_amplitude=300.0
@@ -496,7 +508,7 @@ def test_filtered_arm_swing_ignores_peaks_inside_other_arm_activity(gaps_s):
 
 @pytest.mark.parametrize("gaps_s", INNER_GAPS_S)
 def test_filtered_arm_swing_net_rotation_changes_only_swings_at_gap_edges(gaps_s):
-    fs = 100
+    fs = FS
     df_clean = mark_other_arm_activity(create_sine_arm_swing_data(fs=fs), gaps_s)
     df_rotation = df_clean.copy()
     in_gap = df_rotation[DataColumns.PRED_NO_OTHER_ARM_ACTIVITY] == 0
@@ -526,7 +538,7 @@ def test_filtered_arm_swing_detrends_two_sided_at_filtered_segment_edges(gaps_s,
 
 
 def test_filtered_arm_swing_never_bridges_missing_samples():
-    fs = 100
+    fs = FS
     df_full = mark_other_arm_activity(create_sine_arm_swing_data(fs=fs), ())
     # Missing samples inside other arm activity and inside kept gait
     df = mark_other_arm_activity(
@@ -542,7 +554,7 @@ def test_filtered_arm_swing_never_bridges_missing_samples():
 
 
 def test_filtered_arm_swing_segment_numbers_and_metadata():
-    fs = 100
+    fs = FS
     # Quantified: 0-2 s, 15-17 s and 20-40 s; 4-5 s is too short
     df = mark_other_arm_activity(
         create_sine_arm_swing_data(gaps_s=((10.0, 15.0),), fs=fs, duration_s=40),
@@ -582,7 +594,7 @@ def test_filtered_arm_swing_segment_numbers_and_metadata():
 
 @pytest.mark.parametrize("missing_samples", [True, False])
 def test_no_swing_spans_other_arm_activity_or_missing_samples(missing_samples):
-    fs = 100
+    fs = FS
     time = np.round(np.arange(0, 2, 1 / fs), 6)
     in_gap = (time >= 1.0) & (time < 1.1)
     # Maximum at 0.5 s and minimum at 1.5 s: one extremum on each side
@@ -602,7 +614,7 @@ def test_no_swing_spans_other_arm_activity_or_missing_samples(missing_samples):
 
 
 def test_filtered_arm_swing_fits_pca_on_kept_samples_only():
-    fs = 100
+    fs = FS
     gaps_s = ((5.0, 9.0), (12.0, 16.0))
     df_clean = mark_other_arm_activity(create_sine_arm_swing_data(fs=fs), gaps_s)
     df_other_axis = df_clean.copy()
@@ -631,6 +643,73 @@ def test_pca_is_fitted_on_fit_mask_rows_only():
     assert np.abs(velocity[fit_mask]) == pytest.approx(
         np.abs(df.loc[fit_mask, "y"].to_numpy()), abs=1e-6
     )
+
+
+def _rom_from_velocity(velocity, fs=FS):
+    time = np.arange(len(velocity)) / fs
+    angle = compute_angle(time, velocity)
+    angle = np.asarray(remove_moving_average_angle(angle, fs))
+    extrema, _, _ = extract_angle_extremes(angle, fs)
+    return compute_range_of_motion(angle, extrema), extrema
+
+
+def _random_swing_signals(n_signals=300):
+    rng = np.random.default_rng(0)
+    for _ in range(n_signals):
+        n = int(rng.integers(300, 3000))
+        x = np.cumsum(rng.normal(0, 1, n))
+        x = x - np.convolve(x, np.ones(101) / 101, mode="same")
+        yield 10 * x + 20 * np.sin(
+            2 * np.pi * rng.uniform(0.6, 1.4) * np.arange(n) / FS
+            + rng.uniform(0, 2 * np.pi)
+        )
+
+
+def _assert_kept_extrema_are_most_extreme_candidates(x, extrema, minima):
+    """Each kept extremum beats every same-type candidate between its kept
+    neighbours, so merging never keeps the weaker of two peaks."""
+    peak_kwargs = {
+        "distance": FS / gait_pipeline.MAX_ARM_SWING_FREQUENCY_HZ,
+        "prominence": PEAK_PROMINENCE_DEG,
+    }
+    bounds = [-1, *extrema, len(x)]
+    for k, e in enumerate(extrema, start=1):
+        signal = -x if e in minima else x
+        candidates = find_peaks(signal, **peak_kwargs)[0]
+        between = candidates[
+            (candidates > bounds[k - 1]) & (candidates < bounds[k + 1])
+        ]
+        assert signal[e] >= signal[between].max()
+
+
+@pytest.mark.parametrize("phase", [0.0, np.pi / 4, np.pi / 2, np.pi])
+def test_range_of_motion_independent_of_start_phase(phase):
+    """A 1 Hz swing with a true 40 deg range gives ~40 deg at every start phase."""
+    t = np.arange(0, 20, 1 / FS)
+    amplitude = 20.0  # half range, so the true range of motion is 40 deg
+    angle_true = amplitude * np.sin(2 * np.pi * 1.0 * t + phase)
+    velocity = np.gradient(angle_true, 1 / FS)
+
+    rom, extrema = _rom_from_velocity(velocity)
+
+    # Ignore the first and last swing, where the moving average is truncated
+    assert np.median(rom[1:-1]) == pytest.approx(40.0, abs=1.5)
+    # One extreme per half cycle: ~2 per second over 20 s
+    assert len(extrema) == pytest.approx(40, abs=2)
+
+
+def test_extrema_alternate_between_minima_and_maxima():
+    for x in _random_swing_signals():
+        extrema, minima, _ = extract_angle_extremes(x, FS)
+        minima = set(minima)
+        is_min = [e in minima for e in extrema]
+        assert all(a != b for a, b in zip(is_min, is_min[1:]))
+
+
+def test_kept_extrema_are_the_most_extreme_candidates():
+    for x in _random_swing_signals():
+        extrema, minima, _ = extract_angle_extremes(x, FS)
+        _assert_kept_extrema_are_most_extreme_candidates(x, extrema, set(minima))
 
 
 # Mappings between the metadata and binary files
