@@ -480,6 +480,27 @@ def round_detected_frequency(frequency: float) -> int:
     return int(np.round(frequency))
 
 
+def find_window_start_rows(
+    time_array: np.ndarray, start_times: np.ndarray, window_length: int, fs: int
+) -> np.ndarray:
+    """
+    Find the row in `time_array` at which each window of `window_length` rows
+    starts. Raises a ValueError if a window does not match the rows.
+    """
+    # Half a sample of tolerance, as stored start times may be rounded
+    half_sample_s = 0.5 / fs
+    start_rows = np.searchsorted(time_array, start_times - half_sample_s)
+    if np.any(start_rows + window_length > len(time_array)) or np.any(
+        np.abs(time_array[start_rows] - start_times) > half_sample_s
+    ):
+        raise ValueError(
+            "Prediction windows do not match the samples in df_ts. Pass the "
+            "samples from which the windows were created."
+        )
+
+    return start_rows
+
+
 def merge_predictions_with_timestamps(
     df_ts: pd.DataFrame,
     df_predictions: pd.DataFrame,
@@ -488,15 +509,21 @@ def merge_predictions_with_timestamps(
     fs: int,
 ) -> pd.DataFrame:
     """
-    Merges prediction probabilities with timestamps by expanding overlapping
-    windows into individual timestamps and averaging probabilities per unique
-    timestamp.
+    Assigns to each sample the mean prediction probability of the windows that
+    contain it.
+
+    A window covers the `window_length_s * fs` consecutive rows of `df_ts` that
+    start at its start time. This also holds for a window that spans a time gap,
+    as windows are created from consecutive rows.
 
     Parameters:
     ----------
     df_ts : pd.DataFrame
-        DataFrame containing timestamps to be merged with predictions.
-        Must include the timestamp column specified in `DataColumns.TIME`.
+        The samples from which the prediction windows were created, in time
+        order. Must include the timestamp column specified in `DataColumns.TIME`.
+        Pass the same rows: for arm activity predictions, only the gait samples.
+        Extra rows are not detected: a window that spans a non-gait gap then gets
+        the wrong samples.
 
     df_predictions : pd.DataFrame
         DataFrame containing prediction windows with start times and
@@ -517,46 +544,34 @@ def merge_predictions_with_timestamps(
     Returns:
     -------
     pd.DataFrame
-        Updated `df_ts` with an additional column for averaged prediction probabilities.
+        The samples of `df_ts` that are in at least one window, with an additional
+        column for the averaged prediction probabilities.
 
-    Steps:
+    Raises:
     ------
-    1. Expand prediction windows into individual timestamps using NumPy broadcasting.
-    2. Flatten the timestamps and prediction probabilities into single arrays.
-    3. Aggregate probabilities by unique timestamps using pandas `groupby`.
-    4. Merge the aggregated probabilities with the input `df_ts`.
-
-    Notes:
-    ------
-    - Rounding is applied to timestamps to mitigate floating-point inaccuracies.
-    - Fully vectorized for speed and scalability, avoiding any row-wise operations.
+    ValueError
+        If `df_ts` is not in time order, or if a window does not match its rows.
     """
-    # Step 1: Generate all timestamps for prediction windows using NumPy broadcasting
     window_length = int(window_length_s * fs)
-    timestamps = (
-        df_predictions[DataColumns.TIME].values[:, None]
-        + np.arange(0, window_length) / fs
+    time_array = df_ts[DataColumns.TIME].to_numpy()
+    start_times = df_predictions[DataColumns.TIME].to_numpy()
+
+    if not np.all(np.diff(time_array) > 0):
+        raise ValueError("Timestamps are not strictly increasing.")
+
+    start_rows = find_window_start_rows(time_array, start_times, window_length, fs)
+    window_rows = (start_rows[:, None] + np.arange(window_length)).ravel()
+    n_windows = np.bincount(window_rows, minlength=len(time_array))
+    sum_proba = np.bincount(
+        window_rows,
+        weights=np.repeat(df_predictions[pred_proba_colname].to_numpy(), window_length),
+        minlength=len(time_array),
     )
 
-    # Flatten timestamps and probabilities into a single array for efficient processing
-    flat_timestamps = timestamps.ravel()
-    flat_proba = np.repeat(df_predictions[pred_proba_colname].values, window_length)
-
-    # Step 2: Create a DataFrame for expanded data
-    expanded_df = pd.DataFrame(
-        {DataColumns.TIME: flat_timestamps, pred_proba_colname: flat_proba}
+    is_covered = n_windows > 0
+    return df_ts.loc[is_covered].assign(
+        **{pred_proba_colname: sum_proba[is_covered] / n_windows[is_covered]}
     )
-
-    # Step 3: Round timestamps and aggregate probabilities
-    expanded_df[DataColumns.TIME] = expanded_df[DataColumns.TIME].round(2)
-    mean_proba = expanded_df.groupby(DataColumns.TIME, as_index=False).mean()
-
-    # Step 4: Round timestamps in `df_ts` and merge
-    df_ts[DataColumns.TIME] = df_ts[DataColumns.TIME].round(2)
-    df_ts = pd.merge(df_ts, mean_proba, how="left", on=DataColumns.TIME)
-    df_ts = df_ts.dropna(subset=[pred_proba_colname])
-
-    return df_ts
 
 
 def subset_data(df, config):

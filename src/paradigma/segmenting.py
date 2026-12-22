@@ -91,6 +91,100 @@ def tabulate_windows(
     return windows
 
 
+def tabulate_windows_per_segment(
+    df: pd.DataFrame,
+    columns: list[str],
+    segment_nr_colname: str,
+    window_length_s: float,
+    window_step_length_s: float,
+    fs: int,
+) -> np.ndarray:
+    """
+    Apply `tabulate_windows` to each segment on its own, so no window contains
+    samples of two segments.
+
+    Segments shorter than one window give no windows. See `tabulate_windows`
+    for the other parameters.
+
+    Parameters
+    ----------
+    segment_nr_colname : str
+        The column with the segment number of each row. A segment is a run of
+        consecutive rows with the same number.
+
+    Returns
+    -------
+    np.ndarray
+        A 3D NumPy array of shape (n_windows, window_size, n_columns), with the
+        windows of all segments in order of the rows.
+    """
+    segment_nrs = df[segment_nr_colname]
+    # Numbers can be reused, so group consecutive rows instead of equal numbers
+    stretch_nrs = (segment_nrs != segment_nrs.shift()).cumsum()
+    segments = [df_segment for _, df_segment in df.groupby(stretch_nrs)]
+    if not segments:
+        segments = [df]  # Gives an empty array with the right shape
+    return np.concatenate(
+        [
+            tabulate_windows(
+                df=df_segment,
+                columns=columns,
+                window_length_s=window_length_s,
+                window_step_length_s=window_step_length_s,
+                fs=fs,
+            )
+            for df_segment in segments
+        ]
+    )
+
+
+def tabulate_windows_within_data_segments(
+    df: pd.DataFrame,
+    columns: list[str],
+    window_length_s: float,
+    window_step_length_s: float,
+    fs: int,
+) -> np.ndarray:
+    """
+    Apply `tabulate_windows` so that no window crosses a recording gap.
+
+    Uses the `data_segment_nr` column. Without this column, `df` is one data
+    segment. Data segments shorter than one window are skipped. See
+    `tabulate_windows` for the parameters.
+
+    Returns
+    -------
+    np.ndarray
+        A 3D NumPy array of shape (n_windows, window_size, n_columns).
+
+    Raises
+    ------
+    ValueError
+        If no data segment is as long as one window.
+    """
+    window_params = {
+        "df": df,
+        "columns": columns,
+        "window_length_s": window_length_s,
+        "window_step_length_s": window_step_length_s,
+        "fs": fs,
+    }
+    if DataColumns.DATA_SEGMENT_NR in df.columns:
+        windows = tabulate_windows_per_segment(
+            segment_nr_colname=DataColumns.DATA_SEGMENT_NR, **window_params
+        )
+    else:
+        windows = tabulate_windows(**window_params)
+
+    if len(windows) == 0:
+        raise ValueError(
+            "No windows were created: all data segments are shorter than "
+            f"{window_length_s} s."
+        )
+
+    return windows
+
+
 def tabulate_windows_legacy(config, df, agg_func="first"):
     """
     Efficiently creates a windowed dataframe from the input dataframe using

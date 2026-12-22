@@ -31,7 +31,8 @@ from paradigma.segmenting import (
     WindowedDataExtractor,
     create_segments,
     discard_segments,
-    tabulate_windows,
+    tabulate_windows_per_segment,
+    tabulate_windows_within_data_segments,
 )
 from paradigma.util import (
     aggregate_parameter,
@@ -64,7 +65,8 @@ def extract_gait_features(df: pd.DataFrame, config: GaitConfig) -> pd.DataFrame:
 
     This function performs the following steps:
     1. Groups sequences of timestamps into windows, using accelerometer and
-       gravity data.
+       gravity data. If `data_segment_nr` exists, no window crosses a
+       recording gap, and data segments shorter than one window are skipped.
     2. Computes temporal domain features such as mean and standard deviation
        for accelerometer and gravity data.
     3. Transforms the signals from the temporal domain to the spectral
@@ -120,7 +122,7 @@ def extract_gait_features(df: pd.DataFrame, config: GaitConfig) -> pd.DataFrame:
     windowed_colnames = (
         [config.time_colname] + config.accelerometer_colnames + config.gravity_colnames
     )
-    windowed_data = tabulate_windows(
+    windowed_data = tabulate_windows_within_data_segments(
         df=df,
         columns=windowed_colnames,
         window_length_s=config.window_length_s,
@@ -316,8 +318,6 @@ def extract_arm_activity_features(
     )
 
     # Create windows of fixed length and step size from the time series per segment
-    windowed_data = []
-    df_grouped = df.groupby(DataColumns.GAIT_SEGMENT_NR)
     windowed_colnames = (
         [config.time_colname]
         + config.accelerometer_colnames
@@ -325,30 +325,25 @@ def extract_arm_activity_features(
         + config.gyroscope_colnames
     )
 
-    # Collect windows from all segments in a list for faster concatenation
-    for _, group in df_grouped:
-        windows = tabulate_windows(
-            df=group,
-            columns=windowed_colnames,
-            window_length_s=config.window_length_s,
-            window_step_length_s=config.window_step_length_s,
-            fs=config.sampling_frequency,
-        )
-        if len(windows) > 0:  # Skip if no windows are created
-            windowed_data.append(windows)
+    windowed_data = tabulate_windows_per_segment(
+        df=df,
+        columns=windowed_colnames,
+        segment_nr_colname=DataColumns.GAIT_SEGMENT_NR,
+        window_length_s=config.window_length_s,
+        window_step_length_s=config.window_step_length_s,
+        fs=config.sampling_frequency,
+    )
 
     # If no windows were created, raise an error
-    if not windowed_data:
+    if len(windowed_data) == 0:
+        n_segments = df[DataColumns.GAIT_SEGMENT_NR].nunique()
         error_msg = (
             "No windows were created from predicted gait data. This occurs when "
             "all segments are too short. "
-            f"Data shape: {df.shape}, segments: {len(df_grouped)}"
+            f"Data shape: {df.shape}, segments: {n_segments}"
         )
         active_logger.error(error_msg)
         raise ValueError(error_msg)
-
-    # Concatenate the windows into one array at the end
-    windowed_data = np.concatenate(windowed_data, axis=0)
 
     # Slice columns for accelerometer, gravity, gyroscope, angle, and velocity
     extractor = WindowedDataExtractor(windowed_colnames)

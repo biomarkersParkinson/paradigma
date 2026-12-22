@@ -2,6 +2,13 @@
 
 <!--next-version-placeholder-->
 
+## Unreleased
+
+### Bug Fixes
+- **Gait**: window predictions are mapped to samples by row instead of by rounded time. This corrects the mapping for windows that span a time gap, and at sampling frequencies other than 100 Hz.
+- `merge_predictions_with_timestamps()`: for arm activity predictions, pass only the gait samples as `df_ts`. Earlier versions of the gait tutorial passed all preprocessed data. The function cannot detect extra rows. It raises a `ValueError` if a window does not fit the samples, or if `df_ts` is not in time order. It no longer rounds timestamps to 0.01 s and no longer changes `df_ts` in place.
+- **Gait and tremor**: windows no longer cross a recording gap if `data_segment_nr` is present. Data segments shorter than one window (6 s for gait, 4 s for tremor) give no predictions.
+
 ## v1.1.2 (11/06/26)
 
 ### Breaking Changes

@@ -19,7 +19,10 @@ from paradigma.feature_extraction import (
     extract_tremor_power,
 )
 from paradigma.preprocessing import preprocess_imu_data
-from paradigma.segmenting import WindowedDataExtractor, tabulate_windows
+from paradigma.segmenting import (
+    WindowedDataExtractor,
+    tabulate_windows_within_data_segments,
+)
 from paradigma.util import aggregate_parameter, round_detected_frequency
 
 
@@ -48,7 +51,8 @@ def extract_tremor_features(df: pd.DataFrame, config: TremorConfig) -> pd.DataFr
 
     Notes
     -----
-    - This function groups the data into windows based on timestamps.
+    - This function groups the data into windows based on timestamps. If
+      `data_segment_nr` exists, no window crosses a recording gap.
     - The input DataFrame must include columns as specified in the
       `config` object for proper feature extraction.
 
@@ -69,7 +73,7 @@ def extract_tremor_features(df: pd.DataFrame, config: TremorConfig) -> pd.DataFr
 
     # group sequences of timestamps into windows
     windowed_colnames = [config.time_colname] + config.gyroscope_colnames
-    windowed_data = tabulate_windows(
+    windowed_data = tabulate_windows_within_data_segments(
         df,
         windowed_colnames,
         config.window_length_s,
