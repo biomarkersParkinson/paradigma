@@ -197,7 +197,7 @@ class GaitConfig(IMUConfig):
         # ----------
         # Segmenting
         # ----------
-        # Step "gait" groups recorded samples, "arm_activity" predicted gait samples
+        # Here: gap and length of predicted gait segments. IMUConfig: recorded data.
         self.max_segment_gap_s = 1.5
         self.min_segment_length_s = 1.5
 
