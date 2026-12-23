@@ -1,7 +1,11 @@
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import tsdf
+
+from paradigma.config import GaitConfig, IMUConfig
+from paradigma.constants import DataColumns
 
 # Tolerance for the np.allclose function
 # Relaxed tolerances for preprocessing operations which involve filtering and resampling
@@ -52,3 +56,38 @@ def compare_data(
         assert np.allclose(
             tested_data[:min_len], ref_data[:min_len], rtol=tolerance, atol=abs_tol
         ), f"Data values differ beyond tolerance (rtol={tolerance}, atol={abs_tol})"
+
+
+def create_segment_index(segment_lengths_s, gaps_s, fs):
+    """Time and data segment number of recordings with gaps in between."""
+    lengths = np.array(segment_lengths_s)
+    starts = np.concatenate([[0], np.cumsum(lengths[:-1] + np.array(gaps_s))])
+    return pd.DataFrame(
+        {
+            DataColumns.TIME: np.concatenate(
+                [
+                    start + np.arange(length * fs) / fs
+                    for start, length in zip(starts, lengths)
+                ]
+            ),
+            DataColumns.DATA_SEGMENT_NR: np.repeat(
+                np.arange(1, len(lengths) + 1), lengths * fs
+            ),
+        }
+    )
+
+
+def create_imu_data(segment_lengths_s, gaps_s, fs=100):
+    """Noise on all IMU channels, in data segments with gaps in between."""
+    rng = np.random.default_rng(0)
+    df = create_segment_index(segment_lengths_s, gaps_s, fs)
+    config = IMUConfig()
+    gravity_colnames = GaitConfig(step="gait").gravity_colnames
+    return df.assign(
+        **{
+            colname: rng.normal(size=len(df))
+            for colname in config.accelerometer_colnames
+            + gravity_colnames
+            + config.gyroscope_colnames
+        }
+    )

@@ -19,8 +19,11 @@ from paradigma.feature_extraction import (
     extract_tremor_power,
 )
 from paradigma.preprocessing import preprocess_imu_data
-from paradigma.segmenting import WindowedDataExtractor, tabulate_windows
-from paradigma.util import aggregate_parameter, round_detected_frequency
+from paradigma.segmenting import (
+    WindowedDataExtractor,
+    tabulate_windows_within_data_segments,
+)
+from paradigma.util import aggregate_parameter
 
 
 def extract_tremor_features(df: pd.DataFrame, config: TremorConfig) -> pd.DataFrame:
@@ -48,7 +51,8 @@ def extract_tremor_features(df: pd.DataFrame, config: TremorConfig) -> pd.DataFr
 
     Notes
     -----
-    - This function groups the data into windows based on timestamps.
+    - This function groups the data into windows based on timestamps. If
+      `data_segment_nr` exists, no window crosses a recording gap.
     - The input DataFrame must include columns as specified in the
       `config` object for proper feature extraction.
 
@@ -59,17 +63,12 @@ def extract_tremor_features(df: pd.DataFrame, config: TremorConfig) -> pd.DataFr
         specified in the configuration or if any step in the feature
         extraction fails.
     """
-    # Auto-detect sampling frequency if not set (e.g., when loading preprocessed data
-    # directly)
-    if config.sampling_frequency is None:
-        time_diff = df[config.time_colname].diff().dropna()
-        current_dt = time_diff.median()
-        detected_fs = round_detected_frequency(1.0 / current_dt)
-        config._set_sampling_frequency_detected(detected_fs)
+    # Detect the frequency again, as the config may come from another recording
+    config._detect_sampling_frequency(df)
 
     # group sequences of timestamps into windows
     windowed_colnames = [config.time_colname] + config.gyroscope_colnames
-    windowed_data = tabulate_windows(
+    windowed_data = tabulate_windows_within_data_segments(
         df,
         windowed_colnames,
         config.window_length_s,

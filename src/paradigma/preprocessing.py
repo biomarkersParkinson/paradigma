@@ -9,7 +9,7 @@ from scipy.interpolate import interp1d
 from paradigma.config import IMUConfig, PPGConfig
 from paradigma.constants import DataColumns
 from paradigma.segmenting import discard_segments
-from paradigma.util import invert_watch_side, round_detected_frequency
+from paradigma.util import invert_watch_side
 
 logger = logging.getLogger(__name__)
 
@@ -116,31 +116,15 @@ def resample_data(
             raise ValueError("No numeric columns found for resampling")
         logger.debug(f"Detected {len(values_column_names)} columns for resampling")
 
-    # Detect or use provided sampling frequency
     time_abs_array = np.array(df[config.time_colname])
-    time_diff = df[config.time_colname].diff().dropna()
-    current_dt = time_diff.median()
-    detected_sampling_frequency = round_detected_frequency(1.0 / current_dt)
-
-    # Use internal method to set frequency and update dependent parameters
-    config._set_sampling_frequency_detected(detected_sampling_frequency)
+    config._detect_sampling_frequency(df)
     logger.debug(f"Detected sampling frequency: {config.sampling_frequency} Hz")
 
-    # Detect resampling frequency if not provided
-    # Use the detected/provided sampling frequency to ensure uniform sampling without
-    # upsampling
-    if config.resampling_frequency is None:
-        config.resampling_frequency = config.sampling_frequency
-        logger.debug(
-            f"resampling_frequency not specified. Using detected sampling "
-            f"frequency of {config.resampling_frequency:.2f} Hz for uniform resampling."
-        )
-    elif config.resampling_frequency != config.sampling_frequency:
-        logger.debug(
-            f"Resampling detected sampling frequency "
-            f"{config.sampling_frequency:.2f} Hz to "
-            f"{config.resampling_frequency:.2f} Hz."
-        )
+    # Not stored in the config, so the config can be reused for the next recording
+    resampling_frequency = config.resampling_frequency or config.sampling_frequency
+    logger.debug(
+        f"Resampling from {config.sampling_frequency} Hz to {resampling_frequency} Hz."
+    )
 
     # Ensure time array is strictly increasing
     if not np.all(np.diff(time_abs_array) > 0):
@@ -191,7 +175,7 @@ def resample_data(
 
                 # Same time grid as the contiguous path below
                 t_resampled = np.arange(
-                    seg_time[0], seg_time[-1], 1 / config.resampling_frequency
+                    seg_time[0], seg_time[-1], 1 / resampling_frequency
                 )
 
                 interpolation_kind = "cubic" if len(seg_time) > 3 else "linear"
@@ -240,11 +224,11 @@ def resample_data(
             ]
             df_resampled = df_resampled[resampled_columns + other_cols]
 
-            config._set_sampling_frequency_detected(config.resampling_frequency)
+            config._set_sampling_frequency_detected(resampling_frequency)
 
             logger.info(
                 f"Resampled: {len(df)} -> {len(df_resampled)} rows at "
-                f"{config.resampling_frequency} Hz"
+                f"{resampling_frequency} Hz"
             )
 
             return df_resampled, config
@@ -260,7 +244,7 @@ def resample_data(
 
     # Resample the time data
     t_resampled = np.arange(
-        time_abs_array[0], time_abs_array[-1], 1 / config.resampling_frequency
+        time_abs_array[0], time_abs_array[-1], 1 / resampling_frequency
     )
 
     # Choose interpolation method
@@ -285,11 +269,11 @@ def resample_data(
     df_resampled = df_resampled[resampled_columns]
 
     # Update parameters based on current sampling frequency
-    config._set_sampling_frequency_detected(config.resampling_frequency)
+    config._set_sampling_frequency_detected(resampling_frequency)
 
     logger.info(
         f"Resampled: {len(df)} -> {len(df_resampled)} rows at "
-        f"{config.resampling_frequency} Hz"
+        f"{resampling_frequency} Hz"
     )
 
     return df_resampled, config
@@ -504,7 +488,8 @@ def preprocess_imu_data(
             # Replace or add new columns based on configuration
             df[filter_config["result_columns"]] = filtered_data
 
-        values_colnames += config.gravity_colnames
+        # Not +=, which would change the column names in the config
+        values_colnames = values_colnames + config.gravity_colnames
 
     # Preserve data_segment_nr column if it exists (needed for split_by_gaps)
     columns_to_keep = [config.time_colname, *values_colnames]

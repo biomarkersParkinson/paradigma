@@ -366,7 +366,7 @@ df_gait = extract_gait_features(
 )
 
 print(
-    f"A total of {df_gait.shape[1]-1} features have been extracted from "
+    f"A total of {df_gait.shape[1]-2} features have been extracted from "
     f"{df_gait.shape[0]} {gait_config.window_length_s}-second windows with "
     f"{gait_config.window_length_s-gait_config.window_step_length_s} seconds overlap."
 )
@@ -385,6 +385,7 @@ df_gait.head()
     <tr style="text-align: right;">
       <th></th>
       <th>time</th>
+      <th>window_start_row</th>
       <th>accelerometer_x_grav_mean</th>
       <th>accelerometer_y_grav_mean</th>
       <th>accelerometer_z_grav_mean</th>
@@ -393,7 +394,6 @@ df_gait.head()
       <th>accelerometer_z_grav_std</th>
       <th>accelerometer_std_norm</th>
       <th>accelerometer_x_power_below_gait</th>
-      <th>accelerometer_y_power_below_gait</th>
       <th>...</th>
       <th>accelerometer_mfcc_3</th>
       <th>accelerometer_mfcc_4</th>
@@ -411,6 +411,7 @@ df_gait.head()
     <tr>
       <th>0</th>
       <td>0.0</td>
+      <td>0</td>
       <td>-0.472964</td>
       <td>-0.380610</td>
       <td>0.774297</td>
@@ -419,7 +420,6 @@ df_gait.head()
       <td>0.000542</td>
       <td>0.003370</td>
       <td>0.000003</td>
-      <td>1.167951e-06</td>
       <td>...</td>
       <td>-1.102542</td>
       <td>0.524570</td>
@@ -435,6 +435,7 @@ df_gait.head()
     <tr>
       <th>1</th>
       <td>1.0</td>
+      <td>101</td>
       <td>-0.473002</td>
       <td>-0.380697</td>
       <td>0.774538</td>
@@ -443,7 +444,6 @@ df_gait.head()
       <td>0.000215</td>
       <td>0.003187</td>
       <td>0.000003</td>
-      <td>1.203355e-06</td>
       <td>...</td>
       <td>-0.997681</td>
       <td>0.633430</td>
@@ -459,6 +459,7 @@ df_gait.head()
     <tr>
       <th>2</th>
       <td>2.0</td>
+      <td>202</td>
       <td>-0.473037</td>
       <td>-0.380556</td>
       <td>0.774576</td>
@@ -467,7 +468,6 @@ df_gait.head()
       <td>0.000193</td>
       <td>0.003178</td>
       <td>0.000002</td>
-      <td>6.705345e-07</td>
       <td>...</td>
       <td>-1.040508</td>
       <td>0.404687</td>
@@ -483,6 +483,7 @@ df_gait.head()
     <tr>
       <th>3</th>
       <td>3.0</td>
+      <td>303</td>
       <td>-0.472952</td>
       <td>-0.380310</td>
       <td>0.774660</td>
@@ -491,7 +492,6 @@ df_gait.head()
       <td>0.000326</td>
       <td>0.003002</td>
       <td>0.000002</td>
-      <td>6.856197e-07</td>
       <td>...</td>
       <td>-1.076265</td>
       <td>0.258896</td>
@@ -507,6 +507,7 @@ df_gait.head()
     <tr>
       <th>4</th>
       <td>4.0</td>
+      <td>404</td>
       <td>-0.472692</td>
       <td>-0.380027</td>
       <td>0.774891</td>
@@ -515,7 +516,6 @@ df_gait.head()
       <td>0.000468</td>
       <td>0.002859</td>
       <td>0.000002</td>
-      <td>1.099972e-06</td>
       <td>...</td>
       <td>-1.079838</td>
       <td>0.264684</td>
@@ -530,7 +530,7 @@ df_gait.head()
     </tr>
   </tbody>
 </table>
-<p>5 rows × 35 columns</p>
+<p>5 rows × 36 columns</p>
 </div>
 
 
@@ -650,11 +650,14 @@ metadata_values_store = tsdf.TSDFMetadata(
 
 # Select the columns to be saved
 metadata_time_store.channels = [gait_config.time_colname]
-metadata_values_store.channels = [DataColumns.PRED_GAIT_PROBA]
+metadata_values_store.channels = [
+    DataColumns.WINDOW_START_ROW,
+    DataColumns.PRED_GAIT_PROBA
+]
 
 # Set the units
 metadata_time_store.units = ['Relative seconds']
-metadata_values_store.units = ['Unitless']
+metadata_values_store.units = ['Unitless', 'Unitless']
 metadata_time_store.data_type = float
 metadata_values_store.data_type = float
 
@@ -688,6 +691,7 @@ df_gait.head()
     <tr style="text-align: right;">
       <th></th>
       <th>time</th>
+      <th>window_start_row</th>
       <th>pred_gait_proba</th>
     </tr>
   </thead>
@@ -695,26 +699,31 @@ df_gait.head()
     <tr>
       <th>0</th>
       <td>0.0</td>
+      <td>0.0</td>
       <td>0.000023</td>
     </tr>
     <tr>
       <th>1</th>
       <td>1.0</td>
+      <td>101.0</td>
       <td>0.000024</td>
     </tr>
     <tr>
       <th>2</th>
       <td>2.0</td>
+      <td>202.0</td>
       <td>0.000023</td>
     </tr>
     <tr>
       <th>3</th>
       <td>3.0</td>
+      <td>303.0</td>
       <td>0.000023</td>
     </tr>
     <tr>
       <th>4</th>
       <td>4.0</td>
+      <td>404.0</td>
       <td>0.000023</td>
     </tr>
   </tbody>
@@ -723,7 +732,7 @@ df_gait.head()
 
 
 
-Once again, the `time` column indicates the start time of the window. Therefore, it can be observed that probabilities are predicted of overlapping windows, and not of individual timestamps. The function [`merge_timestamps_with_predictions`](https://biomarkersparkinson.github.io/paradigma/autoapi/paradigma/util/index.html#paradigma.util.merge_predictions_with_timestamps) can be used to retrieve predicted probabilities per timestamp by aggregating the predicted probabilities of overlapping windows. This function is included in the next step.
+Once again, the `time` column indicates the start time of the window. Therefore, it can be observed that probabilities are predicted of overlapping windows, and not of individual timestamps. The `window_start_row` column holds the row in `df_preprocessed` at which the window starts. The function [`merge_timestamps_with_predictions`](https://biomarkersparkinson.github.io/paradigma/autoapi/paradigma/util/index.html#paradigma.util.merge_predictions_with_timestamps) can be used to retrieve predicted probabilities per timestamp by aggregating the predicted probabilities of overlapping windows. It uses `window_start_row` to find the samples of each window, so save this column together with the predictions. This function is included in the next step.
 
 ## Step 4: Arm activity feature extraction
 The extraction of arm swing features is similar to the extraction of gait features, but we use a different window length and step length (`config.window_length_s`, `config.window_step_length_s`) to distinguish between gait segments with and without other arm activities. Therefore, the following steps are conducted sequentially by [`extract_arm_activity_features`](https://biomarkersparkinson.github.io/paradigma/autoapi/paradigma/pipelines/gait_pipeline/index.html#paradigma.pipelines.gait_pipeline.extract_arm_activity_features):
@@ -768,7 +777,7 @@ df_arm = extract_arm_activity_features(
 )
 
 print(
-    f"A total of {df_arm.shape[1] - 1} features have been extracted "
+    f"A total of {df_arm.shape[1] - 2} features have been extracted "
     f"from {df_arm.shape[0]} {arm_config.window_length_s}-second windows "
     f"with {arm_config.window_length_s - arm_config.window_step_length_s} seconds "
     "overlap."
@@ -788,6 +797,7 @@ df_arm.head()
     <tr style="text-align: right;">
       <th></th>
       <th>time</th>
+      <th>window_start_row</th>
       <th>accelerometer_x_grav_mean</th>
       <th>accelerometer_y_grav_mean</th>
       <th>accelerometer_z_grav_mean</th>
@@ -796,7 +806,6 @@ df_arm.head()
       <th>accelerometer_z_grav_std</th>
       <th>accelerometer_std_norm</th>
       <th>accelerometer_x_power_below_gait</th>
-      <th>accelerometer_y_power_below_gait</th>
       <th>...</th>
       <th>gyroscope_mfcc_3</th>
       <th>gyroscope_mfcc_4</th>
@@ -813,7 +822,8 @@ df_arm.head()
   <tbody>
     <tr>
       <th>0</th>
-      <td>1463.00</td>
+      <td>1463.000000</td>
+      <td>303</td>
       <td>-0.941813</td>
       <td>-0.216146</td>
       <td>-0.129167</td>
@@ -822,7 +832,6 @@ df_arm.head()
       <td>0.060770</td>
       <td>0.166103</td>
       <td>0.000596</td>
-      <td>0.007747</td>
       <td>...</td>
       <td>-0.555074</td>
       <td>0.735551</td>
@@ -837,7 +846,8 @@ df_arm.head()
     </tr>
     <tr>
       <th>1</th>
-      <td>1463.74</td>
+      <td>1463.742574</td>
+      <td>378</td>
       <td>-0.934076</td>
       <td>-0.198583</td>
       <td>-0.092962</td>
@@ -846,7 +856,6 @@ df_arm.head()
       <td>0.038878</td>
       <td>0.360830</td>
       <td>0.001213</td>
-      <td>0.002664</td>
       <td>...</td>
       <td>-0.718265</td>
       <td>0.689992</td>
@@ -861,7 +870,8 @@ df_arm.head()
     </tr>
     <tr>
       <th>2</th>
-      <td>1464.49</td>
+      <td>1464.485149</td>
+      <td>453</td>
       <td>-0.883701</td>
       <td>-0.263048</td>
       <td>-0.080902</td>
@@ -870,7 +880,6 @@ df_arm.head()
       <td>0.021149</td>
       <td>0.362067</td>
       <td>0.002425</td>
-      <td>0.001264</td>
       <td>...</td>
       <td>-1.126609</td>
       <td>0.759017</td>
@@ -885,7 +894,8 @@ df_arm.head()
     </tr>
     <tr>
       <th>3</th>
-      <td>1465.23</td>
+      <td>1465.227723</td>
+      <td>528</td>
       <td>-0.797733</td>
       <td>-0.400167</td>
       <td>-0.093532</td>
@@ -894,7 +904,6 @@ df_arm.head()
       <td>0.034593</td>
       <td>0.364234</td>
       <td>0.004846</td>
-      <td>0.008480</td>
       <td>...</td>
       <td>-1.158651</td>
       <td>1.020173</td>
@@ -909,7 +918,8 @@ df_arm.head()
     </tr>
     <tr>
       <th>4</th>
-      <td>1465.97</td>
+      <td>1465.970297</td>
+      <td>603</td>
       <td>-0.695245</td>
       <td>-0.571835</td>
       <td>-0.117326</td>
@@ -918,7 +928,6 @@ df_arm.head()
       <td>0.036150</td>
       <td>0.361459</td>
       <td>0.003841</td>
-      <td>0.004359</td>
       <td>...</td>
       <td>-0.777551</td>
       <td>0.784781</td>
@@ -933,7 +942,7 @@ df_arm.head()
     </tr>
   </tbody>
 </table>
-<p>5 rows × 62 columns</p>
+<p>5 rows × 63 columns</p>
 </div>
 
 
@@ -1011,27 +1020,27 @@ df_arm[[arm_config.time_colname, DataColumns.PRED_NO_OTHER_ARM_ACTIVITY_PROBA]].
   <tbody>
     <tr>
       <th>0</th>
-      <td>1463.00</td>
+      <td>1463.000000</td>
       <td>0.200129</td>
     </tr>
     <tr>
       <th>1</th>
-      <td>1463.74</td>
+      <td>1463.742574</td>
       <td>0.109148</td>
     </tr>
     <tr>
       <th>2</th>
-      <td>1464.49</td>
+      <td>1464.485149</td>
       <td>0.137190</td>
     </tr>
     <tr>
       <th>3</th>
-      <td>1465.23</td>
+      <td>1465.227723</td>
       <td>0.167751</td>
     </tr>
     <tr>
       <th>4</th>
-      <td>1465.97</td>
+      <td>1465.970297</td>
       <td>0.036145</td>
     </tr>
   </tbody>
@@ -1057,7 +1066,7 @@ Specifically, the range of motion (`'range_of_motion'`) and peak angular velocit
 
 This step creates gait segments based on consecutively predicted gait windows. A new gait segment is created if the gap between consecutive gait predictions exceeds `config.max_segment_gap_s`. Furthermore, a gait segment is considered valid if it is of at minimum length `config.min_segment_length_s`.
 
-But, first, similar to the step of extracting arm activity features, the predictions of the previous step should be merged with the preprocessed time series data.
+But, first, similar to the step of extracting arm activity features, the predictions of the previous step should be merged with the time series data. Merge them with the gait samples from which the arm activity windows were created (`df`), not with all preprocessed data.
 
 
 ```python
@@ -1070,7 +1079,7 @@ if not any(
     )
 
 df = merge_predictions_with_timestamps(
-    df_ts=df_preprocessed,
+    df_ts=df,
     df_predictions=df_arm,
     pred_proba_colname=DataColumns.PRED_NO_OTHER_ARM_ACTIVITY_PROBA,
     window_length_s=arm_config.window_length_s,
@@ -1139,12 +1148,12 @@ quantified_arm_swing.loc[quantified_arm_swing['gait_segment_nr'] == 1]
 
     Gait segments are created of minimum 1.5 seconds and maximum 1.5 seconds gap between segments.
 
-    A total of 79 filtered gait segments have been quantified.
+    A total of 76 filtered gait segments have been quantified.
 
     Metadata of the first gait segment:
     {
-     "start_s": 2221.71,
-     "end_s": 2230.649900990099,
+     "start_s": 2221.7128712871286,
+     "end_s": 2230.6534653465346,
      "duration_s": 8.94059405940594,
      "unfiltered_duration_s": 12.653465346534654,
      "segment_categories": [
@@ -1174,80 +1183,80 @@ quantified_arm_swing.loc[quantified_arm_swing['gait_segment_nr'] == 1]
     <tr>
       <th>0</th>
       <td>1</td>
-      <td>20.777252</td>
-      <td>90.763084</td>
+      <td>20.507100</td>
+      <td>90.844327</td>
     </tr>
     <tr>
       <th>1</th>
       <td>1</td>
-      <td>22.350129</td>
-      <td>105.756866</td>
+      <td>22.021174</td>
+      <td>105.781875</td>
     </tr>
     <tr>
       <th>2</th>
       <td>1</td>
-      <td>24.345197</td>
-      <td>103.794565</td>
+      <td>24.245978</td>
+      <td>103.868000</td>
     </tr>
     <tr>
       <th>3</th>
       <td>1</td>
-      <td>24.725786</td>
-      <td>115.074796</td>
+      <td>24.651783</td>
+      <td>115.074428</td>
     </tr>
     <tr>
       <th>4</th>
       <td>1</td>
-      <td>17.669009</td>
-      <td>63.330240</td>
+      <td>17.693442</td>
+      <td>63.401131</td>
     </tr>
     <tr>
       <th>5</th>
       <td>1</td>
-      <td>12.262003</td>
-      <td>59.865183</td>
+      <td>12.269169</td>
+      <td>59.914083</td>
     </tr>
     <tr>
       <th>6</th>
       <td>1</td>
-      <td>6.787542</td>
-      <td>36.696967</td>
+      <td>6.777274</td>
+      <td>36.801630</td>
     </tr>
     <tr>
       <th>7</th>
       <td>1</td>
-      <td>6.206446</td>
-      <td>30.851121</td>
+      <td>6.305382</td>
+      <td>30.812859</td>
     </tr>
     <tr>
       <th>8</th>
       <td>1</td>
-      <td>7.865740</td>
-      <td>42.370003</td>
+      <td>7.943681</td>
+      <td>42.486804</td>
     </tr>
     <tr>
       <th>9</th>
       <td>1</td>
-      <td>9.697051</td>
-      <td>44.037056</td>
+      <td>9.683977</td>
+      <td>44.148187</td>
     </tr>
     <tr>
       <th>10</th>
       <td>1</td>
-      <td>9.790587</td>
-      <td>38.668452</td>
+      <td>9.670886</td>
+      <td>38.683559</td>
     </tr>
     <tr>
       <th>11</th>
       <td>1</td>
-      <td>9.540712</td>
-      <td>34.264631</td>
+      <td>9.413950</td>
+      <td>34.252790</td>
     </tr>
     <tr>
       <th>12</th>
       <td>1</td>
-      <td>9.189801</td>
-      <td>33.028421</td>
+      <td>9.135768</td>
+      <td>32.986284</td>
     </tr>
   </tbody>
 </table>
@@ -1371,7 +1380,7 @@ for raw_data_segment_nr in raw_data_segments:
         )
 
     df = merge_predictions_with_timestamps(
-        df_ts=df_preprocessed,
+        df_ts=df,
         df_predictions=df_arm_activity,
         pred_proba_colname=DataColumns.PRED_NO_OTHER_ARM_ACTIVITY_PROBA,
         window_length_s=arm_config.window_length_s,
@@ -1436,32 +1445,32 @@ print(json.dumps(arm_swing_aggregations, indent=2))
 
     {
       "0_10": {
-        "duration_s": 356.9306930693069,
-        "median_range_of_motion": 11.555917616414455,
-        "95p_range_of_motion": 41.02419007440517,
-        "median_peak_velocity": 59.97911737734337,
-        "95p_peak_velocity": 191.59039595290588
+        "duration_s": 354.23762376237624,
+        "median_range_of_motion": 11.394668652930102,
+        "95p_range_of_motion": 40.39839573416019,
+        "median_peak_velocity": 57.50511921577174,
+        "95p_peak_velocity": 190.37150141160322
       },
       "10_20": {
-        "duration_s": 64.66336633663366,
-        "median_range_of_motion": 15.7581269688773,
-        "95p_range_of_motion": 59.361218461763244,
-        "median_peak_velocity": 83.12687400531114,
-        "95p_peak_velocity": 238.85273366009574
+        "duration_s": 64.72277227722772,
+        "median_range_of_motion": 16.063671389686892,
+        "95p_range_of_motion": 58.05967996593203,
+        "median_peak_velocity": 84.2138185599303,
+        "95p_peak_velocity": 237.39030630414314
       },
       "20_inf": {
-        "duration_s": 307.54455445544556,
-        "median_range_of_motion": 28.12963717852429,
-        "95p_range_of_motion": 48.79783015544807,
-        "median_peak_velocity": 138.61976910396135,
-        "95p_peak_velocity": 258.9169326938605
+        "duration_s": 307.5742574257426,
+        "median_range_of_motion": 28.322024684232144,
+        "95p_range_of_motion": 56.800990314550624,
+        "median_peak_velocity": 138.58279027386436,
+        "95p_peak_velocity": 258.65091375968785
       },
       "0_inf": {
-        "duration_s": 729.1386138613861,
-        "median_range_of_motion": 18.139727342193993,
-        "95p_range_of_motion": 47.128543297278256,
-        "median_peak_velocity": 94.49319571680101,
-        "95p_peak_velocity": 247.55749727037238
+        "duration_s": 726.5346534653465,
+        "median_range_of_motion": 18.239496714823254,
+        "95p_range_of_motion": 54.08206473062667,
+        "median_peak_velocity": 91.99526291481921,
+        "95p_peak_velocity": 243.5672634152634
       }
     }
 

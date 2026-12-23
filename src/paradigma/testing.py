@@ -14,7 +14,7 @@ from paradigma.config import (
     PulseRateConfig,
     TremorConfig,
 )
-from paradigma.constants import DataColumns, TimeUnit
+from paradigma.constants import DataColumns, DataUnits, TimeUnit
 from paradigma.pipelines.gait_pipeline import (
     detect_gait,
     extract_arm_activity_features,
@@ -251,8 +251,11 @@ def detect_gait_io(
     metadata_values.file_name = "gait_values.bin"
     metadata_time.file_name = "gait_time.bin"
 
-    metadata_values.channels = [DataColumns.PRED_GAIT_PROBA]
-    metadata_values.units = ["probability"]
+    metadata_values.channels = [
+        DataColumns.WINDOW_START_ROW,
+        DataColumns.PRED_GAIT_PROBA,
+    ]
+    metadata_values.units = [DataUnits.NONE, "probability"]
 
     metadata_time.channels = [DataColumns.TIME]
     metadata_time.units = [TimeUnit.RELATIVE_S]
@@ -386,8 +389,11 @@ def filter_gait_io(
     metadata_values.file_name = "arm_activity_values.bin"
     metadata_time.file_name = "arm_activity_time.bin"
 
-    metadata_values.channels = [DataColumns.PRED_NO_OTHER_ARM_ACTIVITY_PROBA]
-    metadata_values.units = ["probability"]
+    metadata_values.channels = [
+        DataColumns.WINDOW_START_ROW,
+        DataColumns.PRED_NO_OTHER_ARM_ACTIVITY_PROBA,
+    ]
+    metadata_values.units = [DataUnits.NONE, "probability"]
 
     metadata_time.channels = [DataColumns.TIME]
     metadata_time.units = [TimeUnit.RELATIVE_S]

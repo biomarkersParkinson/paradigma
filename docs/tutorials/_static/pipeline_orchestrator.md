@@ -574,16 +574,16 @@ print(f"   Metadata: {tremor_meta}")
 
     Detailed Results Analysis:
 
-    Filtered arm swing quantification (5436 swings):
+    Filtered arm swing quantification (5331 swings):
        Columns: ['gait_segment_nr', 'range_of_motion', 'peak_velocity', 'file_key']... (4 total)
        Files: ['imu_segment0001' 'imu_segment0002']
 
-    Unfiltered arm swing quantification (12034 'swings'):
+    Unfiltered arm swing quantification (12063 'swings'):
 
     Filtered gait aggregation:
        Gait segment categories: ['0_20', '20_inf']
        Aggregates for 0-20s segments: ['duration_s', 'median_range_of_motion', '95p_range_of_motion', 'median_cov_range_of_motion', 'mean_cov_range_of_motion', 'median_peak_velocity', '95p_peak_velocity', 'median_cov_peak_velocity', 'mean_cov_peak_velocity']
-       First filtered gait segment: {'start_s': 2221.71, 'end_s': 2230.649900990099, 'duration_s': 8.94059405940594, 'unfiltered_duration_s': 12.653465346534654, 'segment_categories': ['0_20'], 'start_dt': '2019-08-20T11:16:17.710000+00:00', 'end_dt': '2019-08-20T11:16:26.649901+00:00'}
+       First filtered gait segment: {'start_s': 2221.7128712871286, 'end_s': 2230.6534653465346, 'duration_s': 8.94059405940594, 'unfiltered_duration_s': 12.653465346534654, 'segment_categories': ['0_20'], 'start_dt': '2019-08-20T11:16:17.712871+00:00', 'end_dt': '2019-08-20T11:16:26.653465+00:00'}
 
     Tremor quantification (27056 windows):
        Columns: ['time', 'pred_arm_at_rest', 'pred_tremor_checked', 'tremor_power', 'time_dt']... (6 total)
@@ -689,7 +689,7 @@ results_end_to_end['quantifications'][pipeline]['filtered'].head()
     Filtered Gait Metadata (first segment):
     {
       "start_s": 124.5,
-      "end_s": 127.5,
+      "end_s": 127.50000000000001,
       "duration_s": 3.0,
       "unfiltered_duration_s": 124.5,
       "segment_categories": [
@@ -706,10 +706,10 @@ results_end_to_end['quantifications'][pipeline]['filtered'].head()
       },
       "20_inf": {
         "duration_s": 18.0,
-        "median_range_of_motion": 7.182233339196239,
-        "95p_range_of_motion": 27.529007915195265,
-        "median_cov_range_of_motion": 0.19564530259481103,
-        "mean_cov_range_of_motion": 0.2725453668861872,
+        "median_range_of_motion": 7.182233339197305,
+        "95p_range_of_motion": 27.529007915194217,
+        "median_cov_range_of_motion": 0.19564530259483914,
+        "mean_cov_range_of_motion": 0.2725453668861965,
         "median_peak_velocity": 52.92434205521389,
         "95p_peak_velocity": 258.9301614609273,
         "median_cov_peak_velocity": 0.23137490496592458,
@@ -721,10 +721,10 @@ results_end_to_end['quantifications'][pipeline]['filtered'].head()
     {
       "0_20": {
         "duration_s": 33.0,
-        "median_range_of_motion": 18.021256889774925,
-        "95p_range_of_motion": 48.98673430501983,
-        "median_cov_range_of_motion": 0.6876868388869972,
-        "mean_cov_range_of_motion": 0.7212093927303531,
+        "median_range_of_motion": 18.02125688977499,
+        "95p_range_of_motion": 48.986734305019894,
+        "median_cov_range_of_motion": 0.687686838886993,
+        "mean_cov_range_of_motion": 0.7212093927303481,
         "median_peak_velocity": 85.12715192610227,
         "95p_peak_velocity": 200.24091393958028,
         "median_cov_peak_velocity": 0.4509692493413289,
@@ -732,10 +732,10 @@ results_end_to_end['quantifications'][pipeline]['filtered'].head()
       },
       "20_inf": {
         "duration_s": 238.5,
-        "median_range_of_motion": 38.25306451727763,
-        "95p_range_of_motion": 67.37535941984775,
-        "median_cov_range_of_motion": 0.4132725188180789,
-        "mean_cov_range_of_motion": 0.44687002967415196,
+        "median_range_of_motion": 38.25306451728637,
+        "95p_range_of_motion": 67.37535941984778,
+        "median_cov_range_of_motion": 0.4132725188180708,
+        "mean_cov_range_of_motion": 0.4468700296741544,
         "median_peak_velocity": 153.14054897053953,
         "95p_peak_velocity": 221.23828397076488,
         "median_cov_peak_velocity": 0.3403787852424016,
@@ -744,6 +744,7 @@ results_end_to_end['quantifications'][pipeline]['filtered'].head()
     }
 
     Quantifications (first 5 rows; each row represents a single arm swing):
+
 
 
 
@@ -832,7 +833,9 @@ The orchestrator will:
    seconds)
 4. Add a `data_segment_nr` column to track which recording chunk each data
    point belongs to
-5. Process each data segment independently through the pipeline
+5. Process each data segment independently through the pipeline. Data
+   segments shorter than one window (6 seconds for gait, 4 seconds for
+   tremor) give no results
 6. Combine results with `gait_segment_nr` for detected gait bouts (gait
    pipeline only)
 
@@ -938,9 +941,9 @@ filtered_gait_df.head()
     WARNING: Time column has irregular sampling
 
 
-    Number of detected gait segments: 49
+    Number of detected gait segments: 45
 
-    Number of arm swings: 1812
+    Number of arm swings: 1797
     Individual arm swings:
 
 
@@ -962,36 +965,36 @@ filtered_gait_df.head()
     <tr>
       <th>0</th>
       <td>1</td>
-      <td>14.176231</td>
-      <td>40.860051</td>
+      <td>14.160873</td>
+      <td>40.950876</td>
       <td>1</td>
     </tr>
     <tr>
       <th>1</th>
       <td>2</td>
-      <td>13.592534</td>
-      <td>21.398907</td>
+      <td>13.598659</td>
+      <td>21.251000</td>
       <td>1</td>
     </tr>
     <tr>
       <th>2</th>
       <td>2</td>
-      <td>20.881055</td>
-      <td>102.749825</td>
+      <td>20.890718</td>
+      <td>102.838098</td>
       <td>1</td>
     </tr>
     <tr>
       <th>3</th>
       <td>2</td>
-      <td>16.711431</td>
-      <td>48.656737</td>
+      <td>16.716672</td>
+      <td>48.660500</td>
       <td>1</td>
     </tr>
     <tr>
       <th>4</th>
       <td>2</td>
-      <td>6.776722</td>
-      <td>26.226800</td>
+      <td>6.943548</td>
+      <td>26.302574</td>
       <td>1</td>
     </tr>
   </tbody>

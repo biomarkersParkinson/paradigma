@@ -4,16 +4,19 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import create_imu_data
 
 import paradigma.pipelines.gait_pipeline as gait_pipeline
 from paradigma.config import GaitConfig, IMUConfig
 from paradigma.constants import DataColumns
 from paradigma.orchestrator import run_paradigma
+from paradigma.util import load_tsdf_dataframe, merge_predictions_with_timestamps
 
 try:
     from conftest import compare_data
 
     from paradigma.testing import (
+        detect_gait_io,
         extract_gait_features_io,
     )
 
@@ -269,6 +272,175 @@ def test_multi_file_unfiltered_only_offsets(monkeypatch):
         assert len(per_segment_meta) == len(set(per_segment_meta.keys()))
 
 
+def test_gait_windows_do_not_cross_a_recording_gap():
+    df = create_imu_data(segment_lengths_s=[8, 4, 7], gaps_s=[60, 60])
+
+    df_features = gait_pipeline.extract_gait_features(df, GaitConfig(step="gait"))
+
+    # The second segment (4 s) is shorter than one 6 s window
+    np.testing.assert_allclose(
+        df_features[DataColumns.TIME], [0, 1, 2, 132, 133], atol=1e-9
+    )
+
+
+def test_gait_window_start_rows_count_the_samples_of_skipped_segments():
+    df = create_imu_data(segment_lengths_s=[8, 4, 7], gaps_s=[60, 60])
+    df.index += 50
+    df_before = df.copy()
+
+    df_features = gait_pipeline.extract_gait_features(df, GaitConfig(step="gait"))
+
+    start_rows = df_features[DataColumns.WINDOW_START_ROW]
+    assert start_rows.tolist() == [0, 100, 200, 1200, 1300]
+    assert pd.api.types.is_integer_dtype(start_rows)
+    pd.testing.assert_frame_equal(df, df_before)
+
+
+@pytest.mark.parametrize("has_data_segments", [False, True])
+def test_arm_activity_window_start_rows_refer_to_the_input(has_data_segments):
+    # The first segment (1 s) is discarded before the windows are created
+    df = create_imu_data(segment_lengths_s=[1, 4], gaps_s=[5])
+    if not has_data_segments:
+        df = df.drop(columns=DataColumns.DATA_SEGMENT_NR)
+    df.index += 50
+    df_before = df.copy()
+
+    df_features = gait_pipeline.extract_arm_activity_features(
+        df, GaitConfig(step="arm_activity")
+    )
+
+    start_rows = df_features[DataColumns.WINDOW_START_ROW]
+    assert start_rows.tolist() == [100, 175]
+    assert pd.api.types.is_integer_dtype(start_rows)
+    pd.testing.assert_frame_equal(df, df_before)
+
+
+def test_gait_features_need_one_data_segment_as_long_as_a_window():
+    df = create_imu_data(segment_lengths_s=[3, 3], gaps_s=[60])
+
+    with pytest.raises(ValueError, match="data segments are shorter than"):
+        gait_pipeline.extract_gait_features(df, GaitConfig(step="gait"))
+
+
+def test_arm_activity_windows_stay_within_gait_segments():
+    df = create_imu_data(segment_lengths_s=[8, 4, 2, 7], gaps_s=[5, 1, 30])
+
+    df_features = gait_pipeline.extract_arm_activity_features(
+        df, GaitConfig(step="arm_activity")
+    )
+
+    # The third segment (2 s) is shorter than one 3 s window
+    expected = [*np.arange(7) * 0.75, 13, 13.75, *(50 + np.arange(6) * 0.75)]
+    np.testing.assert_allclose(df_features[DataColumns.TIME], expected, atol=1e-9)
+
+
+def test_arm_activity_windows_continue_only_across_short_non_gait_gaps():
+    df = create_imu_data(segment_lengths_s=[8, 4, 2, 7], gaps_s=[5, 1, 30])
+    df[DataColumns.DATA_SEGMENT_NR] = 1
+
+    df_features = gait_pipeline.extract_arm_activity_features(
+        df, GaitConfig(step="arm_activity")
+    )
+
+    # The second and third stretch, 1 s apart, form one gait segment of 6 s
+    expected = np.concatenate(
+        [start + np.arange(n) * 0.75 for start, n in [(0, 7), (13, 5), (50, 6)]]
+    )
+    np.testing.assert_allclose(df_features[DataColumns.TIME], expected, atol=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("gap_s", "expected_times"),
+    [
+        pytest.param(1.4, [0, 0.75, 1.5], id="short_gap_is_bridged"),
+        pytest.param(1.6, [0], id="long_gap_ends_the_segment"),
+    ],
+)
+def test_gait_segment_continues_across_a_gap_of_up_to_1_5_s(gap_s, expected_times):
+    df = create_imu_data(segment_lengths_s=[3, 2], gaps_s=[gap_s])
+    df[DataColumns.DATA_SEGMENT_NR] = 1
+
+    df_features = gait_pipeline.extract_arm_activity_features(
+        df, GaitConfig(step="arm_activity")
+    )
+
+    np.testing.assert_allclose(df_features[DataColumns.TIME], expected_times, atol=1e-9)
+
+
+def test_arm_activity_features_need_one_gait_segment_as_long_as_a_window():
+    df = create_imu_data(segment_lengths_s=[2, 2], gaps_s=[5])
+
+    with pytest.raises(ValueError, match="No windows were created"):
+        gait_pipeline.extract_arm_activity_features(df, GaitConfig(step="arm_activity"))
+
+
+def test_gait_pipeline_gives_no_arm_activity_prediction_to_non_gait(
+    monkeypatch, tmp_path
+):
+    """Second 20 is not gait; arm activity windows continue across it."""
+
+    def detect_gait_except_second_20(df, clf_package, parallel):
+        just_below_threshold = clf_package.threshold - 0.01
+        return np.where(
+            df[DataColumns.TIME].round().between(15, 20), just_below_threshold, 1.0
+        )
+
+    quantified = []
+
+    def record_quantified_samples(df, **kwargs):
+        quantified.append(df)
+        raise ValueError("Only the input is needed")
+
+    monkeypatch.setattr(gait_pipeline, "detect_gait", detect_gait_except_second_20)
+    monkeypatch.setattr(
+        gait_pipeline, "filter_gait", lambda df, *args, **kwargs: np.arange(len(df))
+    )
+    monkeypatch.setattr(gait_pipeline, "quantify_arm_swing", record_quantified_samples)
+    df = create_imu_data(segment_lengths_s=[41], gaps_s=[])
+    df = df.drop(columns=GaitConfig(step="gait").gravity_colnames)
+
+    gait_pipeline.run_gait_pipeline(df, watch_side="left", output_dir=tmp_path)
+
+    # Preprocessing drops the last sample, so gait windows cover 0-40 s
+    seconds = np.floor(quantified[0][DataColumns.TIME] + 1e-6)
+    assert sorted(seconds.unique()) == [s for s in range(40) if s != 20]
+
+    # The 49 windows of 300 gait samples start every 75 gait samples
+    last_window = np.arange(39 * 100) // 75
+    expected = (np.maximum(last_window - 3, 0) + np.minimum(last_window, 48)) / 2
+    np.testing.assert_allclose(
+        quantified[0][DataColumns.PRED_NO_OTHER_ARM_ACTIVITY_PROBA], expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("extract_features", "step"),
+    [
+        pytest.param(gait_pipeline.extract_gait_features, "gait", id="gait"),
+        pytest.param(
+            gait_pipeline.extract_arm_activity_features,
+            "arm_activity",
+            id="arm_activity",
+        ),
+    ],
+)
+@pytest.mark.filterwarnings("ignore:GaitConfig")
+@pytest.mark.parametrize(("first_fs", "fs"), [(101, 99), (40, 100)])
+def test_gait_config_can_be_reused_for_a_recording_at_another_frequency(
+    extract_features, step, first_fs, fs
+):
+    config = GaitConfig(step=step)
+    extract_features(create_imu_data([10], [], fs=first_fs), config)
+    df = create_imu_data([10], [], fs=fs)
+
+    df_features = extract_features(df, config)
+
+    assert config.sampling_frequency == fs
+    pd.testing.assert_frame_equal(
+        df_features, extract_features(df, GaitConfig(step=step))
+    )
+
+
 def test_gait_segment_nr_column_name():
     """
     Test that gait_segment_nr column is present and backward compatibility is
@@ -435,3 +607,27 @@ def test_2_extract_features_gait_output(shared_datadir: Path):
         tested_dir=path_to_tested_output,
         binaries_pairs=gait_binaries_pairs,
     )
+
+
+@pytest.mark.skipif(not HAS_TESTING_UTILS, reason="Testing utilities not available")
+def test_stored_gait_predictions_can_be_mapped_to_samples(shared_datadir: Path):
+    detect_gait_io(
+        config=GaitConfig(step="gait"),
+        path_to_input=shared_datadir / "3.extracted_features" / "gait",
+        path_to_output=shared_datadir / "test-output",
+        full_path_to_classifier_package=path_to_assets
+        / "gait_detection_clf_package.pkl",
+    )
+    df_ts, _, _ = load_tsdf_dataframe(
+        shared_datadir / "2.preprocessed_data" / "imu", prefix="accelerometer"
+    )
+    df_predictions, _, _ = load_tsdf_dataframe(
+        shared_datadir / "test-output", prefix="gait"
+    )
+
+    result = merge_predictions_with_timestamps(
+        df_ts, df_predictions, DataColumns.PRED_GAIT_PROBA, window_length_s=6, fs=100
+    )
+
+    # The 725 windows of 6 s start every second
+    assert len(result) == (724 + 6) * 100
