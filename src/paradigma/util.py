@@ -521,9 +521,9 @@ def merge_predictions_with_timestamps(
     df_ts : pd.DataFrame
         The samples from which the prediction windows were created, in time
         order. Must include the timestamp column specified in `DataColumns.TIME`.
-        Pass the same rows: for arm activity predictions, only the gait samples.
-        Extra rows are not detected: a window that spans a non-gait gap then gets
-        the wrong samples.
+        For arm activity predictions, pass only the gait samples, because the
+        windows were created from those. Extra rows are not detected: a window
+        that spans a non-gait gap then gets the wrong samples.
 
     df_predictions : pd.DataFrame
         DataFrame containing prediction windows with start times and
