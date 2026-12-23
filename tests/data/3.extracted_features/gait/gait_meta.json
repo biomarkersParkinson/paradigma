@@ -23,6 +23,7 @@
         {
             "file_name": "gait_values.bin",
             "channels": [
+                "window_start_row",
                 "accelerometer_std_norm",
                 "accelerometer_x_grav_mean",
                 "accelerometer_y_grav_mean",
@@ -59,6 +60,7 @@
                 "accelerometer_mfcc_12"
             ],
             "units": [
+                "none",
                 "g",
                 "g",
                 "g",

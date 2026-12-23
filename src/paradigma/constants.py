@@ -19,6 +19,7 @@ class DataColumns:
     SEGMENT_NR: str = "gait_segment_nr"  # Deprecated: Use GAIT_SEGMENT_NR instead
     DATA_SEGMENT_NR: str = "data_segment_nr"
     SEGMENT_CAT: str = "segment_category"
+    WINDOW_START_ROW: str = "window_start_row"
 
     # Gait
     GRAV_ACCELEROMETER_X: str = "accelerometer_x_grav"

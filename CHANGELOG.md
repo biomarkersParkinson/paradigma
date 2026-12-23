@@ -4,9 +4,15 @@
 
 ## Unreleased
 
+### Breaking Changes
+- `merge_predictions_with_timestamps()` needs the column `window_start_row` in `df_predictions`. `extract_gait_features()` and `extract_arm_activity_features()` add it. If you save predictions, save this column too. For files from earlier versions, extract the features again.
+- The gait and arm activity feature tables, and the prediction files that `run_gait_pipeline()` stores, now contain `window_start_row`. It is not a feature: exclude it, as you exclude `time`, if your code uses all columns. In the arm activity table, the rows count in the gait samples, not in the preprocessed data.
+- `merge_predictions_with_timestamps()`: for arm activity predictions, pass only the gait samples as `df_ts`. Earlier versions of the gait tutorial passed all preprocessed data. The function raises a `ValueError` if the start time of a window is not the time at its start row.
+
 ### Bug Fixes
-- **Gait**: window predictions are mapped to samples by row instead of by rounded time. This corrects the mapping for windows that span a time gap, and at sampling frequencies other than 100 Hz.
-- `merge_predictions_with_timestamps()`: for arm activity predictions, pass only the gait samples as `df_ts`. Earlier versions of the gait tutorial passed all preprocessed data. The function cannot detect extra rows. It raises a `ValueError` if a window does not fit the samples, or if `df_ts` is not in time order. It no longer rounds timestamps to 0.01 s and no longer changes `df_ts` in place.
+- **Gait**: window predictions are mapped to samples by the row at which each window was created, instead of by rounded time. This corrects the mapping for windows that span a time gap, and at sampling frequencies other than 100 Hz.
+- `merge_predictions_with_timestamps()` no longer rounds timestamps to 0.01 s and no longer changes `df_ts` in place.
+- `extract_arm_activity_features()` no longer adds `gait_segment_nr` to the input `df` in place.
 - **Gait and tremor**: windows no longer cross a recording gap if `data_segment_nr` is present. Data segments shorter than one window (6 s for gait, 4 s for tremor) give no predictions.
 - **Configuration**: an IMU, gait or tremor configuration object can be reused for several recordings. Before, `resample_data()` stored the frequency of the first recording in `resampling_frequency`, so later recordings were resampled to it. This affected `run_paradigma()` with several files and your own `imu_config`. After preprocessing, `resampling_frequency` now stays `None` if you did not set it. Read `sampling_frequency` instead.
 

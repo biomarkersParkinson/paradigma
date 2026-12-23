@@ -270,6 +270,7 @@ class GaitConfig(IMUConfig):
         # TSDF data storage
         # -----------------
         self.d_channels_values: dict[str, str] = {
+            DataColumns.WINDOW_START_ROW: DataUnits.NONE,
             "accelerometer_std_norm": DataUnits.GRAVITY,
             "accelerometer_x_grav_mean": DataUnits.GRAVITY,
             "accelerometer_y_grav_mean": DataUnits.GRAVITY,

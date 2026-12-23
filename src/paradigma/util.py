@@ -480,27 +480,6 @@ def round_detected_frequency(frequency: float) -> int:
     return int(np.round(frequency))
 
 
-def find_window_start_rows(
-    time_array: np.ndarray, start_times: np.ndarray, window_length: int, fs: int
-) -> np.ndarray:
-    """
-    Find the row in `time_array` at which each window of `window_length` rows
-    starts. Raises a ValueError if a window does not match the rows.
-    """
-    # Half a sample of tolerance, as stored start times may be rounded
-    half_sample_s = 0.5 / fs
-    start_rows = np.searchsorted(time_array, start_times - half_sample_s)
-    if np.any(start_rows + window_length > len(time_array)) or np.any(
-        np.abs(time_array[start_rows] - start_times) > half_sample_s
-    ):
-        raise ValueError(
-            "Prediction windows do not match the samples in df_ts. Pass the "
-            "samples from which the windows were created."
-        )
-
-    return start_rows
-
-
 def merge_predictions_with_timestamps(
     df_ts: pd.DataFrame,
     df_predictions: pd.DataFrame,
@@ -513,21 +492,21 @@ def merge_predictions_with_timestamps(
     contain it.
 
     A window covers the `window_length_s * fs` consecutive rows of `df_ts` that
-    start at its start time. This also holds for a window that spans a time gap,
-    as windows are created from consecutive rows.
+    start at its start row. The start row was saved when the window was created.
 
     Parameters:
     ----------
     df_ts : pd.DataFrame
-        The samples from which the prediction windows were created, in time
-        order. Must include the timestamp column specified in `DataColumns.TIME`.
-        For arm activity predictions, pass only the gait samples, because the
-        windows were created from those. Extra rows are not detected: a window
-        that spans a non-gait gap then gets the wrong samples.
+        The samples from which the prediction windows were created, with the same
+        rows in the same order. Must include the timestamp column specified in
+        `DataColumns.TIME`. For arm activity predictions, pass only the gait
+        samples, because the windows were created from those.
 
     df_predictions : pd.DataFrame
-        DataFrame containing prediction windows with start times and
+        DataFrame containing prediction windows with start rows, start times and
         probabilities. Must include:
+        - A column for the row position in `df_ts` at which the window starts
+          (defined by `DataColumns.WINDOW_START_ROW`).
         - A column for window start times (defined by `DataColumns.TIME`).
         - A column for prediction probabilities (defined by
           `DataColumns.PRED_GAIT_PROBA`).
@@ -550,16 +529,31 @@ def merge_predictions_with_timestamps(
     Raises:
     ------
     ValueError
-        If `df_ts` is not in time order, or if a window does not match its rows.
+        If `df_predictions` has no start rows, if a window does not fit in
+        `df_ts`, or if the time at its start row is not its start time.
     """
+    if DataColumns.WINDOW_START_ROW not in df_predictions.columns:
+        raise ValueError(
+            f"df_predictions has no column '{DataColumns.WINDOW_START_ROW}'. "
+            "Extract the features again to add it."
+        )
+
     window_length = int(window_length_s * fs)
     time_array = df_ts[DataColumns.TIME].to_numpy()
     start_times = df_predictions[DataColumns.TIME].to_numpy()
+    # TSDF files store the rows as floats
+    start_rows = df_predictions[DataColumns.WINDOW_START_ROW].to_numpy().astype(int)
 
-    if not np.all(np.diff(time_array) > 0):
-        raise ValueError("Timestamps are not strictly increasing.")
+    fits = (start_rows >= 0) & (start_rows + window_length <= len(time_array))
+    # Catches a df_ts with other rows; stored start times may be rounded
+    if not np.all(fits) or not np.all(
+        np.abs(time_array[start_rows] - start_times) <= 0.5 / fs
+    ):
+        raise ValueError(
+            "Prediction windows do not match the samples in df_ts. Pass the "
+            "samples from which the windows were created."
+        )
 
-    start_rows = find_window_start_rows(time_array, start_times, window_length, fs)
     window_rows = (start_rows[:, None] + np.arange(window_length)).ravel()
     n_windows = np.bincount(window_rows, minlength=len(time_array))
     sum_proba = np.bincount(

@@ -91,7 +91,9 @@ def extract_gait_features(df: pd.DataFrame, config: GaitConfig) -> pd.DataFrame:
         A DataFrame containing extracted gait features, including temporal
         and spectral domain features. The DataFrame will have columns
         corresponding to time, statistical features of the accelerometer and
-        gravity data, and spectral features of the accelerometer data.
+        gravity data, and spectral features of the accelerometer data. The
+        column `window_start_row` holds the row position in `df` at which each
+        window starts.
 
     Notes
     -----
@@ -112,9 +114,13 @@ def extract_gait_features(df: pd.DataFrame, config: GaitConfig) -> pd.DataFrame:
     # Detect the frequency again, as the config may come from another recording
     config._detect_sampling_frequency(df)
 
+    df = df.assign(**{DataColumns.WINDOW_START_ROW: np.arange(len(df))})
+
     # Group sequences of timestamps into windows
     windowed_colnames = (
-        [config.time_colname] + config.accelerometer_colnames + config.gravity_colnames
+        [config.time_colname, DataColumns.WINDOW_START_ROW]
+        + config.accelerometer_colnames
+        + config.gravity_colnames
     )
     windowed_data = tabulate_windows_within_data_segments(
         df=df,
@@ -127,15 +133,19 @@ def extract_gait_features(df: pd.DataFrame, config: GaitConfig) -> pd.DataFrame:
     extractor = WindowedDataExtractor(windowed_colnames)
 
     idx_time = extractor.get_index(config.time_colname)
+    idx_row = extractor.get_index(DataColumns.WINDOW_START_ROW)
     idx_acc = extractor.get_slice(config.accelerometer_colnames)
     idx_grav = extractor.get_slice(config.gravity_colnames)
 
     # Extract data
     start_time = np.min(windowed_data[:, :, idx_time], axis=1)
+    start_row = windowed_data[:, 0, idx_row].astype(int)
     windowed_acc = windowed_data[:, :, idx_acc]
     windowed_grav = windowed_data[:, :, idx_grav]
 
-    df_features = pd.DataFrame(start_time, columns=[config.time_colname])
+    df_features = pd.DataFrame(
+        {config.time_colname: start_time, DataColumns.WINDOW_START_ROW: start_row}
+    )
 
     # Compute statistics of the temporal domain signals (mean, std) for
     # accelerometer and gravity
@@ -259,12 +269,17 @@ def extract_arm_activity_features(
     -------
     pd.DataFrame
         A DataFrame containing the extracted arm activity features,
-        including angle, velocity, temporal, and spectral features.
+        including angle, velocity, temporal, and spectral features. The
+        column `window_start_row` holds the row position in `df` at which each
+        window starts.
     """
     active_logger = custom_logger if custom_logger is not None else logger
 
     # Detect the frequency again, as the config may come from another recording
     config._detect_sampling_frequency(df)
+
+    # Number the rows before short segments are removed, to refer to the input
+    df = df.assign(**{DataColumns.WINDOW_START_ROW: np.arange(len(df))})
 
     # Group consecutive timestamps into segments, with new segments
     # starting after a pre-specified gap. If data_segment_nr exists,
@@ -308,7 +323,7 @@ def extract_arm_activity_features(
 
     # Create windows of fixed length and step size from the time series per segment
     windowed_colnames = (
-        [config.time_colname]
+        [config.time_colname, DataColumns.WINDOW_START_ROW]
         + config.accelerometer_colnames
         + config.gravity_colnames
         + config.gyroscope_colnames
@@ -338,18 +353,22 @@ def extract_arm_activity_features(
     extractor = WindowedDataExtractor(windowed_colnames)
 
     idx_time = extractor.get_index(config.time_colname)
+    idx_row = extractor.get_index(DataColumns.WINDOW_START_ROW)
     idx_acc = extractor.get_slice(config.accelerometer_colnames)
     idx_grav = extractor.get_slice(config.gravity_colnames)
     idx_gyro = extractor.get_slice(config.gyroscope_colnames)
 
     # Extract data
     start_time = np.min(windowed_data[:, :, idx_time], axis=1)
+    start_row = windowed_data[:, 0, idx_row].astype(int)
     windowed_acc = windowed_data[:, :, idx_acc]
     windowed_grav = windowed_data[:, :, idx_grav]
     windowed_gyro = windowed_data[:, :, idx_gyro]
 
     # Initialize DataFrame for features
-    df_features = pd.DataFrame(start_time, columns=[config.time_colname])
+    df_features = pd.DataFrame(
+        {config.time_colname: start_time, DataColumns.WINDOW_START_ROW: start_row}
+    )
 
     # Extract temporal domain features (e.g., mean, std for accelerometer and gravity)
     df_temporal_features = extract_temporal_domain_features(

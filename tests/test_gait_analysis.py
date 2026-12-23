@@ -10,11 +10,13 @@ import paradigma.pipelines.gait_pipeline as gait_pipeline
 from paradigma.config import GaitConfig, IMUConfig
 from paradigma.constants import DataColumns
 from paradigma.orchestrator import run_paradigma
+from paradigma.util import load_tsdf_dataframe, merge_predictions_with_timestamps
 
 try:
     from conftest import compare_data
 
     from paradigma.testing import (
+        detect_gait_io,
         extract_gait_features_io,
     )
 
@@ -279,6 +281,38 @@ def test_gait_windows_do_not_cross_a_recording_gap():
     np.testing.assert_allclose(
         df_features[DataColumns.TIME], [0, 1, 2, 132, 133], atol=1e-9
     )
+
+
+def test_gait_window_start_rows_count_the_samples_of_skipped_segments():
+    df = create_imu_data(segment_lengths_s=[8, 4, 7], gaps_s=[60, 60])
+    df.index += 50
+    df_before = df.copy()
+
+    df_features = gait_pipeline.extract_gait_features(df, GaitConfig(step="gait"))
+
+    start_rows = df_features[DataColumns.WINDOW_START_ROW]
+    assert start_rows.tolist() == [0, 100, 200, 1200, 1300]
+    assert pd.api.types.is_integer_dtype(start_rows)
+    pd.testing.assert_frame_equal(df, df_before)
+
+
+@pytest.mark.parametrize("has_data_segments", [False, True])
+def test_arm_activity_window_start_rows_refer_to_the_input(has_data_segments):
+    # The first segment (1 s) is discarded before the windows are created
+    df = create_imu_data(segment_lengths_s=[1, 4], gaps_s=[5])
+    if not has_data_segments:
+        df = df.drop(columns=DataColumns.DATA_SEGMENT_NR)
+    df.index += 50
+    df_before = df.copy()
+
+    df_features = gait_pipeline.extract_arm_activity_features(
+        df, GaitConfig(step="arm_activity")
+    )
+
+    start_rows = df_features[DataColumns.WINDOW_START_ROW]
+    assert start_rows.tolist() == [100, 175]
+    assert pd.api.types.is_integer_dtype(start_rows)
+    pd.testing.assert_frame_equal(df, df_before)
 
 
 def test_gait_features_need_one_data_segment_as_long_as_a_window():
@@ -573,3 +607,27 @@ def test_2_extract_features_gait_output(shared_datadir: Path):
         tested_dir=path_to_tested_output,
         binaries_pairs=gait_binaries_pairs,
     )
+
+
+@pytest.mark.skipif(not HAS_TESTING_UTILS, reason="Testing utilities not available")
+def test_stored_gait_predictions_can_be_mapped_to_samples(shared_datadir: Path):
+    detect_gait_io(
+        config=GaitConfig(step="gait"),
+        path_to_input=shared_datadir / "3.extracted_features" / "gait",
+        path_to_output=shared_datadir / "test-output",
+        full_path_to_classifier_package=path_to_assets
+        / "gait_detection_clf_package.pkl",
+    )
+    df_ts, _, _ = load_tsdf_dataframe(
+        shared_datadir / "2.preprocessed_data" / "imu", prefix="accelerometer"
+    )
+    df_predictions, _, _ = load_tsdf_dataframe(
+        shared_datadir / "test-output", prefix="gait"
+    )
+
+    result = merge_predictions_with_timestamps(
+        df_ts, df_predictions, DataColumns.PRED_GAIT_PROBA, window_length_s=6, fs=100
+    )
+
+    # The 725 windows of 6 s start every second
+    assert len(result) == (724 + 6) * 100
