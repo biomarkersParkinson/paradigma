@@ -554,7 +554,6 @@ results = run_paradigma(
 This will:
 - Automatically detect and split data at gaps larger than `max_gap_seconds`
 - Discard segments shorter than `min_segment_seconds`
-- During preprocessing, split each segment again wherever more than 3 consecutive samples are missing, and drop parts shorter than 1.5 seconds (not set by `max_gap_seconds` or `min_segment_seconds`)
 - Process each contiguous segment independently
 - Add a `data_segment_nr` column to track recording chunks
 
@@ -587,7 +586,5 @@ results = run_paradigma(
     split_by_gaps=False  # Data already segmented
 )
 ```
-
-Preprocessing splits these segments again wherever more than 3 consecutive samples are missing, drops parts shorter than 1.5 seconds, and renumbers `data_segment_nr` from 1.
 
 For more details and examples, see the [Pipeline Orchestrator Tutorial](https://biomarkersparkinson.github.io/paradigma/tutorials/pipeline_orchestrator.html#auto-segmentation-for-non-contiguous-data).
