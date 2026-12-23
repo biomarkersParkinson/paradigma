@@ -1051,7 +1051,7 @@ The next step is to extract arm swing estimates from the predicted gait segments
 
 This allows analysis of arm swing with and without filtering for other arm activities when using the pipeline output.
 
-When calling `quantify_arm_swing()` directly (as shown in this tutorial), it still returns a `(DataFrame, dict)` pair, and the `filtered` argument controls whether only gait segments without other arm activities are included in the results.
+When calling `quantify_arm_swing()` directly (as shown in this tutorial), it still returns a `(DataFrame, dict)` pair, and the `filtered` argument controls whether only gait segments without other arm activities are included in the results. Pass all predicted gait samples, including those with other arm activities; do not drop them first. With `filtered=True`, no arm swings are quantified in those samples, but the function still uses them to integrate and detrend the arm angle.
 
 Specifically, the range of motion (`'range_of_motion'`) and peak angular velocity (`'peak_velocity'`) are extracted.
 
@@ -1077,7 +1077,7 @@ df = merge_predictions_with_timestamps(
     fs=arm_config.sampling_frequency
 )
 
-# Add a column for predicted gait based on a fitted threshold
+# Add a column for predicted no other arm activity based on a fitted threshold
 df[DataColumns.PRED_NO_OTHER_ARM_ACTIVITY] = (
     df[DataColumns.PRED_NO_OTHER_ARM_ACTIVITY_PROBA] >= filt_threshold
 ).astype(int)
@@ -1139,7 +1139,7 @@ quantified_arm_swing.loc[quantified_arm_swing['gait_segment_nr'] == 1]
 
     Gait segments are created of minimum 1.5 seconds and maximum 1.5 seconds gap between segments.
 
-    A total of 79 filtered gait segments have been quantified.
+    A total of 78 filtered gait segments have been quantified.
 
     Metadata of the first gait segment:
     {
@@ -1174,13 +1174,13 @@ quantified_arm_swing.loc[quantified_arm_swing['gait_segment_nr'] == 1]
     <tr>
       <th>0</th>
       <td>1</td>
-      <td>20.777252</td>
+      <td>21.868850</td>
       <td>90.763084</td>
     </tr>
     <tr>
       <th>1</th>
       <td>1</td>
-      <td>22.350129</td>
+      <td>22.350891</td>
       <td>105.756866</td>
     </tr>
     <tr>
@@ -1381,9 +1381,8 @@ for raw_data_segment_nr in raw_data_segments:
     df[DataColumns.PRED_NO_OTHER_ARM_ACTIVITY] = (
         df[DataColumns.PRED_NO_OTHER_ARM_ACTIVITY_PROBA] >= filt_threshold
     ).astype(int)
-    df = df.loc[df[DataColumns.PRED_NO_OTHER_ARM_ACTIVITY]==1].reset_index(drop=True)
 
-    # 6: Quantify arm swing
+    # 6: Quantify arm swing (keep the rows with other arm activity in df)
     quantified_arm_swing, gait_segment_meta = quantify_arm_swing(
         df=df,
         fs=arm_config.sampling_frequency,
@@ -1418,7 +1417,7 @@ quantified_arm_swing = pd.concat(list_quantified_arm_swing, ignore_index=True)
 ## Step 7: Aggregation
 Finally, the arm swing estimates can be aggregated across all gait segments.
 
-Optionally, gait segments can be categorized into bins of specific length. Bins are tuples *(a, b)* including *a* and excluding *b*, i.e., gait segments `≥ a` seconds and `< b` seconds. For example, to analyze gait segments of at least 20 seconds, the tuple `(20, np.inf)` can be used. In case you want to analyze all gait segments combined, use `(0, np.inf)`.
+Optionally, gait segments can be categorized into bins of specific length. Bins are tuples *(a, b)* including *a* and excluding *b*, i.e., gait segments `≥ a` seconds and `< b` seconds. For example, to analyze gait segments of at least 20 seconds, the tuple `(20, np.inf)` can be used. In case you want to analyze all gait segments combined, use `(0, np.inf)`. Gait segments shorter than 3 seconds are not part of any bin: step 4 needs one full window (`window_length_s`, 3 seconds by default) to predict other arm activities, and samples without a prediction are dropped. With `filtered=True`, step 6 also discards gait without other arm activities that lasts less than `min_segment_length_s` (1.5 seconds by default). With `filtered=True`, the bin of a gait segment depends on `unfiltered_duration_s`: the duration of the whole predicted gait segment, including other arm activities. The `duration_s` of a bin counts only the gait without other arm activities.
 
 
 ```python
@@ -1436,34 +1435,34 @@ print(json.dumps(arm_swing_aggregations, indent=2))
 
     {
       "0_10": {
-        "duration_s": 356.9306930693069,
-        "median_range_of_motion": 11.555917616414455,
-        "95p_range_of_motion": 41.02419007440517,
-        "median_peak_velocity": 59.97911737734337,
-        "95p_peak_velocity": 191.59039595290588
+        "duration_s": 106.54455445544555,
+        "median_range_of_motion": 10.131796110038024,
+        "95p_range_of_motion": 34.08079386666556,
+        "median_peak_velocity": 39.619939460528215,
+        "95p_peak_velocity": 139.97370642665692
       },
       "10_20": {
-        "duration_s": 64.66336633663366,
-        "median_range_of_motion": 15.7581269688773,
-        "95p_range_of_motion": 59.361218461763244,
-        "median_peak_velocity": 83.12687400531114,
-        "95p_peak_velocity": 238.85273366009574
+        "duration_s": 171.1980198019802,
+        "median_range_of_motion": 10.757283915063944,
+        "95p_range_of_motion": 46.76038868105535,
+        "median_peak_velocity": 50.486989845992,
+        "95p_peak_velocity": 178.0515416984802
       },
       "20_inf": {
-        "duration_s": 307.54455445544556,
-        "median_range_of_motion": 28.12963717852429,
-        "95p_range_of_motion": 48.79783015544807,
-        "median_peak_velocity": 138.61976910396135,
-        "95p_peak_velocity": 258.9169326938605
+        "duration_s": 451.3960396039604,
+        "median_range_of_motion": 30.977157162238946,
+        "95p_range_of_motion": 56.55775768814443,
+        "median_peak_velocity": 121.58705470689942,
+        "95p_peak_velocity": 258.5643779613249
       },
       "0_inf": {
         "duration_s": 729.1386138613861,
-        "median_range_of_motion": 18.139727342193993,
-        "95p_range_of_motion": 47.128543297278256,
-        "median_peak_velocity": 94.49319571680101,
-        "95p_peak_velocity": 247.55749727037238
+        "median_range_of_motion": 20.59635435156386,
+        "95p_range_of_motion": 54.6490770226611,
+        "median_peak_velocity": 87.9784802564715,
+        "95p_peak_velocity": 249.1357505791304
       }
     }
 
 
-The output of the aggregation step contains the aggregated arm swing parameters per gait segment category. Additionally, the total time in seconds `time_s` is added to inform based on how much data the aggregations were created.
+The output of the aggregation step contains the aggregated arm swing parameters per gait segment category. Additionally, the total time in seconds `duration_s` is added to inform based on how much data the aggregations were created.
