@@ -200,7 +200,9 @@ def run_paradigma(
         Useful for handling data with gaps/interruptions.
     max_gap_seconds : float, optional
         Maximum gap (seconds) before starting new segment. Used when split_by_gaps=True.
-        Defaults to 1.5s.
+        Defaults to 1.5s. Preprocessing then also splits each segment wherever
+        more than 3 consecutive samples are missing, so that no values are
+        interpolated across a gap, and drops parts shorter than 1.5s.
     min_segment_seconds : float, optional
         Minimum segment length (seconds) to keep. Used when split_by_gaps=True.
         Defaults to 1.5s.
