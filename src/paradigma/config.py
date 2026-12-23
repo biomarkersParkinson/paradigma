@@ -2,6 +2,7 @@ import warnings
 from dataclasses import asdict
 
 import numpy as np
+import pandas as pd
 
 from paradigma.constants import DataColumns, DataUnits
 from paradigma.util import round_detected_frequency
@@ -31,6 +32,12 @@ class BaseConfig:
         self.meta_filename = f"{prefix}_meta.json"
         self.time_filename = f"{prefix}_time.bin"
         self.values_filename = f"{prefix}_values.bin"
+
+    def _detect_sampling_frequency(self, df: pd.DataFrame) -> None:
+        """Set the sampling frequency from the time steps in `df`."""
+        median_step_s = df[self.time_colname].diff().median()
+        if pd.notna(median_step_s):
+            self._set_sampling_frequency_detected(1.0 / median_step_s)
 
 
 class IMUConfig(BaseConfig):
@@ -91,6 +98,7 @@ class IMUConfig(BaseConfig):
         }
 
         self._sampling_frequency = None
+        self._lowered_limits: dict[str, tuple[float, float]] = {}
         self.resampling_frequency = None
         self.tolerance = None
 
@@ -130,6 +138,30 @@ class IMUConfig(BaseConfig):
         frequency bounds (e.g., spectrum_high_frequency, mfcc_high_frequency).
         """
         pass
+
+    def _limit_to_nyquist(self, name: str, limit: float) -> float:
+        """Return `limit`, lowered if it exceeds the Nyquist frequency.
+
+        A limit that was lowered for an earlier recording is first restored, so
+        the config can be reused.
+        """
+        original, lowered = self._lowered_limits.pop(name, (limit, limit))
+        if limit == lowered:
+            limit = original
+
+        nyquist = self._sampling_frequency / 2
+        if limit <= nyquist:
+            return limit
+
+        lowered = int(nyquist)
+        warnings.warn(
+            f"{type(self).__name__}: {name} ({limit}Hz) exceeds Nyquist "
+            f"({nyquist}Hz) at {self._sampling_frequency}Hz sampling. "
+            f"Clamped to {lowered}Hz.",
+            UserWarning,
+        )
+        self._lowered_limits[name] = (limit, lowered)
+        return lowered
 
 
 class PPGConfig(BaseConfig):
@@ -286,32 +318,17 @@ class GaitConfig(IMUConfig):
         if self._sampling_frequency is None:
             return
 
-        nyquist = self._sampling_frequency / 2
-
         # Spectrum bounds: use exact Nyquist frequency
-        self.spectrum_high_frequency = int(nyquist)
+        self.spectrum_high_frequency = int(self._sampling_frequency / 2)
 
-        # MFCC bounds: only clamp if it EXCEEDS Nyquist (actual aliasing risk)
-        if not hasattr(self, "mfcc_high_frequency"):
-            return
-
-        if self.mfcc_high_frequency > nyquist:
-            original_val = self.mfcc_high_frequency
-            clamped_val = int(nyquist)
-            warnings.warn(
-                f"GaitConfig: mfcc_high_frequency ({original_val}Hz) exceeds "
-                f"Nyquist ({nyquist}Hz) at {self._sampling_frequency}Hz sampling. "
-                f"Clamped to {clamped_val}Hz.",
-                UserWarning,
-            )
-            self.mfcc_high_frequency = clamped_val
-
-        # Clamp frequency bands only if they exceed Nyquist
-        if hasattr(self, "d_frequency_bandwidths"):
-            for band_name, (fmin, fmax) in self.d_frequency_bandwidths.items():
-                if fmax > nyquist:
-                    clamped_fmax = int(nyquist)
-                    self.d_frequency_bandwidths[band_name] = [fmin, clamped_fmax]
+        self.mfcc_high_frequency = self._limit_to_nyquist(
+            "mfcc_high_frequency", self.mfcc_high_frequency
+        )
+        for band_name, (fmin, fmax) in self.d_frequency_bandwidths.items():
+            self.d_frequency_bandwidths[band_name] = [
+                fmin,
+                self._limit_to_nyquist(band_name, fmax),
+            ]
 
 
 class TremorConfig(IMUConfig):
@@ -407,31 +424,10 @@ class TremorConfig(IMUConfig):
         if self.sampling_frequency is None:
             return
 
-        nyquist = self.sampling_frequency / 2
-
-        # Clamp peak search bounds: only if it exceeds Nyquist
-        if self.fmax_peak_search > nyquist:
-            original_val = self.fmax_peak_search
-            clamped_val = int(nyquist)
-            warnings.warn(
-                f"TremorConfig: fmax_peak_search ({original_val}Hz) exceeds "
-                f"Nyquist ({nyquist}Hz) at {self.sampling_frequency}Hz sampling. "
-                f"Clamped to {clamped_val}Hz.",
-                UserWarning,
-            )
-            self.fmax_peak_search = clamped_val
-
-        # Clamp MFCC bounds: only if it exceeds Nyquist
-        if self.fmax_mfcc > nyquist:
-            original_val = self.fmax_mfcc
-            clamped_val = int(nyquist)
-            warnings.warn(
-                f"TremorConfig: fmax_mfcc ({original_val}Hz) exceeds "
-                f"Nyquist ({nyquist}Hz) at {self.sampling_frequency}Hz sampling. "
-                f"Clamped to {clamped_val}Hz.",
-                UserWarning,
-            )
-            self.fmax_mfcc = clamped_val
+        self.fmax_peak_search = self._limit_to_nyquist(
+            "fmax_peak_search", self.fmax_peak_search
+        )
+        self.fmax_mfcc = self._limit_to_nyquist("fmax_mfcc", self.fmax_mfcc)
 
 
 class PulseRateConfig(PPGConfig):

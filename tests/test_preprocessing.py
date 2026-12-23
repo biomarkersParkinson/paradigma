@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import compare_data
+from conftest import compare_data, create_imu_data
 
 from paradigma.config import IMUConfig, PPGConfig
 from paradigma.constants import DataColumns
@@ -197,3 +197,40 @@ def test_preprocess_ppg_data_treats_each_data_segment_as_a_separate_recording():
             np.testing.assert_allclose(
                 actual[df_expected.columns].to_numpy(), df_expected.to_numpy()
             )
+
+
+@pytest.mark.parametrize("has_data_segments", [False, True])
+@pytest.mark.parametrize(
+    ("resampling_frequency", "expected"),
+    [
+        pytest.param(None, [101, 99], id="detected_per_recording"),
+        pytest.param(64, [64, 64], id="set_by_the_user"),
+    ],
+)
+def test_resample_data_config_can_be_reused_for_the_next_recording(
+    resampling_frequency, expected, has_data_segments
+):
+    config = IMUConfig()
+    config.resampling_frequency = resampling_frequency
+
+    for fs, expected_fs in zip((101, 99), expected):
+        df = pd.DataFrame({DataColumns.TIME: np.arange(5 * fs) / fs, "x": 0.0})
+        if has_data_segments:
+            df[DataColumns.DATA_SEGMENT_NR] = 1
+        df_resampled, _ = resample_data(df, config, auto_segment=has_data_segments)
+
+        steps = np.diff(df_resampled[DataColumns.TIME])
+        np.testing.assert_allclose(steps, 1 / expected_fs)
+        assert config.sampling_frequency == expected_fs
+        assert config.resampling_frequency == resampling_frequency
+
+
+@pytest.mark.parametrize("sensor", ["accelerometer", "gyroscope", "both"])
+def test_preprocess_imu_data_config_can_be_reused_for_the_next_recording(sensor):
+    df = create_imu_data([5], []).drop(columns=IMUConfig().gravity_colnames)
+    config = IMUConfig()
+
+    df_first = preprocess_imu_data(df, config, sensor=sensor, watch_side="left")
+    df_second = preprocess_imu_data(df, config, sensor=sensor, watch_side="left")
+
+    pd.testing.assert_frame_equal(df_first, df_second)

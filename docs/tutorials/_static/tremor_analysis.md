@@ -224,7 +224,7 @@ df_preprocessed_data = preprocess_imu_data(
     df_data, imu_config, sensor='gyroscope', watch_side='left'
 )
 
-print(f"The data is resampled uniformly to {imu_config.resampling_frequency} Hz.")
+print(f"The data is resampled uniformly to {imu_config.sampling_frequency} Hz.")
 print(f"The tolerance for checking contiguous timestamps is "
       f"set to {imu_config.tolerance:.3f} seconds.")
 

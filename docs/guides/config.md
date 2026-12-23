@@ -55,12 +55,10 @@ imu_config.resampling_frequency = 100
 ```
 
 **Key Behaviors:**
-- `sampling_frequency` is **read-only** and set during preprocessing.
-- `resampling_frequency` defaults to `None`: each recording keeps its detected frequency.
-- Do not set `resampling_frequency` above the frequency of your sensor. Upsampling may
-  distort frequency-dependent features.
-- If you do not set `resampling_frequency`, use a new configuration object for each
-  recording. A reused object resamples later recordings to the frequency of the first one.
+- `sampling_frequency` is the frequency of the processed data. ParaDigMa sets it for each
+  recording. You cannot change it.
+- To choose the frequency yourself, set `resampling_frequency`. By default (`None`), each
+  recording keeps its detected frequency.
 - During data preparation, ParaDigMa warns if the sampling frequency is not within 5 Hz of
   100 Hz. You can ignore this if your sensor records at another frequency.
 
@@ -85,7 +83,7 @@ from paradigma.config import IMUConfig, GaitConfig
 from paradigma.orchestrator import run_paradigma
 
 imu_config = IMUConfig()  # sampling_frequency will be auto-detected
-gait_config = GaitConfig()
+gait_config = GaitConfig(step="gait")
 
 results = run_paradigma(
     dfs={'data': df},

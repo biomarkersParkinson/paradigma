@@ -4,11 +4,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import create_imu_data
 
 from paradigma.config import IMUConfig, TremorConfig
 from paradigma.constants import DataColumns
 from paradigma.orchestrator import run_paradigma
-from paradigma.pipelines.tremor_pipeline import run_tremor_pipeline
+from paradigma.pipelines.tremor_pipeline import (
+    extract_tremor_features,
+    run_tremor_pipeline,
+)
 
 try:
     from conftest import compare_data
@@ -87,6 +91,39 @@ tremor_binaries_pairs: list[tuple[str, str]] = [
 ]
 
 path_to_assets = Path("src/paradigma/assets")
+
+
+def test_tremor_windows_do_not_cross_a_recording_gap():
+    df = create_imu_data(segment_lengths_s=[10, 3, 9], gaps_s=[60, 60])
+
+    df_features = extract_tremor_features(df, TremorConfig())
+
+    # The second segment (3 s) is shorter than one 4 s window
+    np.testing.assert_allclose(
+        df_features[DataColumns.TIME], [0, 4, 133, 137], atol=1e-9
+    )
+
+
+def test_tremor_features_need_one_data_segment_as_long_as_a_window():
+    df = create_imu_data(segment_lengths_s=[3, 3], gaps_s=[60])
+
+    with pytest.raises(ValueError, match="data segments are shorter than"):
+        extract_tremor_features(df, TremorConfig())
+
+
+@pytest.mark.filterwarnings("ignore:TremorConfig")
+@pytest.mark.parametrize(("first_fs", "fs"), [(101, 99), (40, 100)])
+def test_tremor_config_can_be_reused_for_a_recording_at_another_frequency(first_fs, fs):
+    config = TremorConfig()
+    extract_tremor_features(create_imu_data([10], [], fs=first_fs), config)
+    df = create_imu_data([10], [], fs=fs)
+
+    df_features = extract_tremor_features(df, config)
+
+    assert config.sampling_frequency == fs
+    pd.testing.assert_frame_equal(
+        df_features, extract_tremor_features(df, TremorConfig())
+    )
 
 
 @pytest.mark.skipif(not HAS_TESTING_UTILS, reason="Testing utilities not available")
