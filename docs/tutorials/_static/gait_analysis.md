@@ -1417,7 +1417,7 @@ quantified_arm_swing = pd.concat(list_quantified_arm_swing, ignore_index=True)
 ## Step 7: Aggregation
 Finally, the arm swing estimates can be aggregated across all gait segments.
 
-Optionally, gait segments can be categorized into bins of specific length. Bins are tuples *(a, b)* including *a* and excluding *b*, i.e., gait segments `≥ a` seconds and `< b` seconds. For example, to analyze gait segments of at least 20 seconds, the tuple `(20, np.inf)` can be used. In case you want to analyze all gait segments combined, use `(0, np.inf)`. With `filtered=True`, the bin of a gait segment depends on `unfiltered_duration_s`: the duration of the whole predicted gait segment, including other arm activities. The `duration_s` of a bin counts only the gait without other arm activities.
+Optionally, gait segments can be categorized into bins of specific length. Bins are tuples *(a, b)* including *a* and excluding *b*, i.e., gait segments `≥ a` seconds and `< b` seconds. For example, to analyze gait segments of at least 20 seconds, the tuple `(20, np.inf)` can be used. In case you want to analyze all gait segments combined, use `(0, np.inf)`. Gait segments shorter than `min_segment_length_s` (1.5 seconds by default) are discarded in step 6, so they are not part of any bin. With `filtered=True`, the bin of a gait segment depends on `unfiltered_duration_s`: the duration of the whole predicted gait segment, including other arm activities. The `duration_s` of a bin counts only the gait without other arm activities.
 
 
 ```python

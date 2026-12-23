@@ -456,9 +456,7 @@ def quantify_arm_swing(
     df : pd.DataFrame
         A DataFrame containing the raw sensor data of predicted gait
         timestamps. If filtered is True, it should include a column for
-        predicted no other arm activity based on a fitted threshold. Pass
-        all gait rows, including those with other arm activity: they are
-        needed to detrend the angle.
+        predicted no other arm activity based on a fitted threshold.
 
     fs : int
         The sampling frequency of the sensor data.
@@ -469,11 +467,13 @@ def quantify_arm_swing(
         used to integrate and detrend the angle.
 
     max_segment_gap_s : float, optional, default=1.5
-        The maximum gap in seconds between consecutive timestamps to group
-        them into segments.
+        The maximum gap in seconds between predicted gait samples to group
+        them into one gait segment. If filtered is True, gait without other
+        arm activity is grouped in the same way.
 
     min_segment_length_s : float, optional, default=1.5
-        The minimum length in seconds for a segment to be considered valid.
+        The minimum length in seconds of a gait segment. If filtered is True,
+        it also applies to the segments without other arm activity.
 
     start_dt : datetime.datetime, optional
         Start datetime of the recording session. Used to compute absolute
@@ -539,7 +539,9 @@ def quantify_arm_swing(
     time_array = df[DataColumns.TIME].to_numpy()
     gait_segment_nrs = df["unfiltered_segment_nr"].to_numpy()
 
-    # Segment number 0 marks samples that feed the angle but give no swings
+    # The angle uses all gait samples. Swings are only quantified where the
+    # segment number is above 0. Samples with other arm activity, or in pieces
+    # that are too short, get 0.
     if filtered:
         kept_rows = np.flatnonzero(
             df[DataColumns.PRED_NO_OTHER_ARM_ACTIVITY].to_numpy() == 1
