@@ -156,9 +156,11 @@ def resample_data(
     if not is_contiguous or (auto_segment and has_data_segments):
         if validate_contiguous and not auto_segment:
             raise ValueError(
-                "Time array is not contiguous. Consider enabling automatic "
-                "segmentation to split and process non-contiguous segments, or "
-                "disable contiguity validation to interpolate over gaps."
+                "Time array is not contiguous. To process each contiguous part "
+                "separately, set split_by_gaps=True in run_paradigma (with "
+                "skip_preparation=False), add a "
+                f"'{DataColumns.DATA_SEGMENT_NR}' column before preprocessing, or "
+                "set auto_segment=True in resample_data."
             )
         elif auto_segment:
             logger.info("Splitting data into contiguous segments...")

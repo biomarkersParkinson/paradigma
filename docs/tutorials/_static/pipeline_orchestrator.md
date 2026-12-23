@@ -836,6 +836,12 @@ The orchestrator will:
 6. Combine results with `gait_segment_nr` for detected gait bouts (gait
    pipeline only)
 
+Preprocessing then splits each data segment again wherever more than 3
+consecutive samples are missing, so that no values are interpolated across
+a gap. It drops parts shorter than 1.5 seconds and renumbers
+`data_segment_nr`. `max_gap_seconds` and `min_segment_seconds` do not
+change this step.
+
 ### Example: Gait-up Physilog Data with Gaps
 
 This example uses data from a Gait-up Physilog 4 device with 3 large gaps
