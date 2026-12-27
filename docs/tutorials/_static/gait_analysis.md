@@ -1155,7 +1155,7 @@ quantified_arm_swing.loc[quantified_arm_swing['gait_segment_nr'] == 1]
      "start_s": 2221.7128712871286,
      "end_s": 2230.6534653465346,
      "duration_s": 8.94059405940594,
-     "unfiltered_duration_s": 12.653465346534654,
+     "unfiltered_duration_s": 13.0,
      "segment_categories": [
       "0_20"
      ]
