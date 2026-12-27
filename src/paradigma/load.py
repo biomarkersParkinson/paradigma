@@ -313,7 +313,8 @@ def get_data_file_paths(
     data_path : str or Path
         Path to directory containing data files
     file_patterns : str or list of str, optional
-        File extensions to consider (e.g. ["parquet", "csv", "cwa"]).
+        File extensions to consider (e.g. ["parquet", "csv", "cwa"]). Case is
+        ignored, and a leading "." or "*." is allowed (e.g. "*.parquet").
         If None, all supported formats are considered.
 
     Returns
@@ -332,6 +333,11 @@ def get_data_file_paths(
         file_patterns = valid_file_patterns
     elif isinstance(file_patterns, str):
         file_patterns = [file_patterns]
+
+    # Accept "*.parquet", ".parquet" and "parquet", regardless of case
+    file_patterns = [
+        pattern.lower().removeprefix("*").removeprefix(".") for pattern in file_patterns
+    ]
 
     # Collect candidate files
     all_files = [
@@ -436,7 +442,8 @@ def load_data_files(
     data_path : str or Path
         Path to directory containing data files
     file_patterns : str or list of str, optional
-        File extensions to consider (e.g. ["parquet", "csv", "cwa"]).
+        File extensions to consider (e.g. ["parquet", "csv", "cwa"]). Case is
+        ignored, and a leading "." or "*." is allowed (e.g. "*.parquet").
         If None, all supported formats are considered.
 
     Returns
