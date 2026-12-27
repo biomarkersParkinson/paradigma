@@ -41,6 +41,10 @@ from paradigma.util import (
 
 logger = logging.getLogger(__name__)
 
+# A time step longer than this many sampling periods means samples are missing
+MAX_SAMPLE_STEP_PERIODS = 1.5
+MAX_ARM_SWING_FREQUENCY_HZ = 1.75
+
 # Only configure basic logging if no handlers exist
 if not logger.hasHandlers():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
@@ -451,22 +455,25 @@ def quantify_arm_swing(
     ----------
     df : pd.DataFrame
         A DataFrame containing the raw sensor data of predicted gait
-        timestamps. Should include a column for predicted no other arm
-        activity based on a fitted threshold if filtered is True.
+        timestamps. If filtered is True, it should include a column for
+        predicted no other arm activity based on a fitted threshold.
 
     fs : int
         The sampling frequency of the sensor data.
 
     filtered : bool, optional, default=True
-        If `True`, the gyroscope data is filtered to only include predicted
-        no other arm activity.
+        If `True`, only swings in predicted gait without other arm activity
+        are quantified. Gyroscope data during other arm activity is still
+        used to integrate and detrend the angle.
 
     max_segment_gap_s : float, optional, default=1.5
-        The maximum gap in seconds between consecutive timestamps to group
-        them into segments.
+        The maximum gap in seconds between predicted gait samples to group
+        them into one gait segment. If filtered is True, gait without other
+        arm activity is grouped in the same way.
 
     min_segment_length_s : float, optional, default=1.5
-        The minimum length in seconds for a segment to be considered valid.
+        The minimum length in seconds of a gait segment. If filtered is True,
+        it also applies to the segments without other arm activity.
 
     start_dt : datetime.datetime, optional
         Start datetime of the recording session. Used to compute absolute
@@ -474,8 +481,7 @@ def quantify_arm_swing(
         timestamps will be included in metadata.
 
     custom_logger : logging.Logger, optional
-        Custom logger instance for logging within this function.
-        If None, uses the module-level logger.
+        Not used; kept so existing calls keep working.
 
     gait_segment_categories : list[tuple], optional
         A list of tuples defining gait segment categories, where each tuple
@@ -491,16 +497,22 @@ def quantify_arm_swing(
         A tuple containing a dataframe with quantified arm swing parameters
         and a dictionary containing metadata for each segment.
     """
-    active_logger = custom_logger if custom_logger is not None else logger
-
     # Set default segment categories if not provided
     if gait_segment_categories is None:
         gait_segment_categories = [(0, 20), (20, float("inf"))]
 
-    # Group consecutive timestamps into segments, with new segments starting
-    # after a pre-specified gap. Segments are made based on predicted gait
-    df["unfiltered_segment_nr"] = create_segments(
-        time_array=df[DataColumns.TIME], max_segment_gap_s=max_segment_gap_s
+    # Keep only the used columns, so the copies below stay small
+    used_columns = [
+        DataColumns.TIME,
+        DataColumns.GYROSCOPE_Y,
+        DataColumns.GYROSCOPE_Z,
+        DataColumns.PRED_NO_OTHER_ARM_ACTIVITY,
+        DataColumns.DATA_SEGMENT_NR,
+    ]
+    df = df[[column for column in used_columns if column in df.columns]].assign(
+        unfiltered_segment_nr=create_segments(
+            time_array=df[DataColumns.TIME], max_segment_gap_s=max_segment_gap_s
+        )
     )
 
     # Remove segments that do not meet predetermined criteria
@@ -524,107 +536,85 @@ def quantify_arm_swing(
         for segment_nr, group in df.groupby("unfiltered_segment_nr", sort=False)
     }
 
-    # If no arm swing data is remaining, return an empty dictionary
-    if filtered and df.loc[df[DataColumns.PRED_NO_OTHER_ARM_ACTIVITY] == 1].empty:
-        raise ValueError("No gait without other arm activities to quantify.")
-    elif filtered:
-        # Filter the DataFrame to only include predicted no other arm activity (1)
-        df = df.loc[df[DataColumns.PRED_NO_OTHER_ARM_ACTIVITY] == 1].reset_index(
-            drop=True
-        )
+    time_array = df[DataColumns.TIME].to_numpy()
+    gait_segment_nrs = df["unfiltered_segment_nr"].to_numpy()
 
-        # Group consecutive timestamps into segments of filtered gait
-        df["filtered_segment_nr"] = create_segments(
-            time_array=df[DataColumns.TIME], max_segment_gap_s=max_segment_gap_s
+    # The angle uses all gait samples. Swings are only quantified where the
+    # segment number is above 0. Samples with other arm activity, or in pieces
+    # that are too short, get 0.
+    if filtered:
+        kept_rows = np.flatnonzero(
+            df[DataColumns.PRED_NO_OTHER_ARM_ACTIVITY].to_numpy() == 1
         )
+        if len(kept_rows) == 0:
+            raise ValueError("No gait without other arm activities to quantify.")
 
-        # Remove segments that do not meet predetermined criteria
-        df = discard_segments(
-            df=df,
+        df_kept = discard_segments(
+            df=pd.DataFrame(
+                {
+                    "filtered_segment_nr": create_segments(
+                        time_array=time_array[kept_rows],
+                        max_segment_gap_s=max_segment_gap_s,
+                    )
+                },
+                index=kept_rows,
+            ),
             segment_nr_colname="filtered_segment_nr",
             min_segment_length_s=min_segment_length_s,
             fs=fs,
         )
+        segment_nrs = np.zeros(len(df), dtype=int)
+        segment_nrs[df_kept.index] = df_kept["filtered_segment_nr"]
+    else:
+        segment_nrs = gait_segment_nrs
 
-        if df.empty:
-            raise ValueError(
-                "No filtered gait segments found in the input data after "
-                "discarding segments of invalid shape."
-            )
-
-    grouping_colname = "filtered_segment_nr" if filtered else "unfiltered_segment_nr"
+    is_quantified = segment_nrs > 0
+    quantified_time_array = time_array[is_quantified]
 
     arm_swing_quantified = []
     segment_meta = {
-        "combined": {"duration_s": len(df[DataColumns.TIME]) / fs},
+        "combined": {"duration_s": len(quantified_time_array) / fs},
         "per_segment": {},
     }
 
     # Add datetime information to combined metadata if available
     if start_dt is not None:
         segment_meta["combined"]["start_dt"] = (
-            start_dt + timedelta(seconds=float(df[DataColumns.TIME].min()))
+            start_dt + timedelta(seconds=float(quantified_time_array.min()))
         ).isoformat()
         segment_meta["combined"]["end_dt"] = (
-            start_dt + timedelta(seconds=float(df[DataColumns.TIME].max() + 1 / fs))
+            start_dt + timedelta(seconds=float(quantified_time_array.max() + 1 / fs))
         ).isoformat()
 
-    # PCA is fitted on only predicted gait without other arm activity if
-    # filtered, otherwise it is fitted on the entire gyroscope data
-    df[DataColumns.VELOCITY] = pca_transform_gyroscope(
+    # Fit the PCA on quantified samples; project all, as all feed the detrending
+    velocity_array = pca_transform_gyroscope(
         df=df,
         y_gyro_colname=DataColumns.GYROSCOPE_Y,
         z_gyro_colname=DataColumns.GYROSCOPE_Z,
+        fit_mask=is_quantified,
+    )
+    angle_array = compute_detrended_angle(
+        time_array=time_array, velocity_array=velocity_array, fs=fs
     )
 
-    # Group and process segments
-    for segment_nr, group in df.groupby(grouping_colname, sort=False):
-        if filtered:
-            gait_segment_nr = group["unfiltered_segment_nr"].iloc[
-                0
-            ]  # Each filtered segment is contained within an unfiltered segment
-        else:
-            gait_segment_nr = segment_nr
-
-        try:
-            _ = gait_segment_duration_dict[gait_segment_nr]
-        except KeyError:
-            logger.warning(
-                "Segment %s (filtered = %s) not found in gait segment "
-                "duration dictionary. Skipping this segment.",
-                gait_segment_nr,
-                filtered,
-            )
-            logger.debug(
-                "Available segments: %s", list(gait_segment_duration_dict.keys())
-            )
-            continue
-
-        time_array = group[DataColumns.TIME].to_numpy()
-        velocity_array = group[DataColumns.VELOCITY].to_numpy()
-
-        # Integrate the angular velocity to obtain an estimation of the angle
-        angle_array = compute_angle(
-            time_array=time_array,
-            velocity_array=velocity_array,
-        )
-
-        # Detrend angle using moving average
-        angle_array = remove_moving_average_angle(
-            angle_array=angle_array,
-            fs=fs,
-        )
+    # Rows of each segment; segment numbers increase with time
+    quantified_rows = np.flatnonzero(is_quantified)
+    segment_starts = np.flatnonzero(np.diff(segment_nrs[quantified_rows])) + 1
+    for rows in np.split(quantified_rows, segment_starts):
+        segment_nr = int(segment_nrs[rows[0]])
+        # Each filtered segment is contained within an unfiltered segment
+        unfiltered_dur = gait_segment_duration_dict[gait_segment_nrs[rows[0]]]
+        segment_time_array = time_array[rows]
 
         segment_meta["per_segment"][segment_nr] = {
-            "start_s": float(time_array.min()),
-            "end_s": float(time_array.max() + 1 / fs),
-            "duration_s": len(time_array) / fs,
-            "unfiltered_duration_s": gait_segment_duration_dict[gait_segment_nr],
+            "start_s": float(segment_time_array.min()),
+            "end_s": float(segment_time_array.max() + 1 / fs),
+            "duration_s": len(segment_time_array) / fs,
+            "unfiltered_duration_s": unfiltered_dur,
         }
 
         # Determine segment categories based on unfiltered segment duration
         # Check all categories and collect all matches
-        unfiltered_dur = gait_segment_duration_dict[gait_segment_nr]
         segment_categories = []
         for lower, upper in gait_segment_categories:
             if lower <= unfiltered_dur < upper:
@@ -637,65 +627,36 @@ def quantify_arm_swing(
         # Add datetime information if available
         if start_dt is not None:
             segment_meta["per_segment"][segment_nr]["start_dt"] = (
-                start_dt + timedelta(seconds=float(time_array.min()))
+                start_dt + timedelta(seconds=float(segment_time_array.min()))
             ).isoformat()
             segment_meta["per_segment"][segment_nr]["end_dt"] = (
-                start_dt + timedelta(seconds=float(time_array.max() + 1 / fs))
+                start_dt + timedelta(seconds=float(segment_time_array.max() + 1 / fs))
             ).isoformat()
 
-        if angle_array.size > 0:
-            angle_extrema_indices, _, _ = extract_angle_extremes(
-                angle_array=angle_array,
-                sampling_frequency=fs,
-                max_frequency_activity=1.75,
-            )
+        rom_pieces, pav_pieces = quantify_swings_per_run(
+            rows=rows,
+            time_array=time_array,
+            angle_array=angle_array,
+            velocity_array=velocity_array,
+            fs=fs,
+        )
 
-            if len(angle_extrema_indices) > 1:  # Requires at minimum 2 peaks
-                try:
-                    rom = compute_range_of_motion(
-                        angle_array=angle_array,
-                        extrema_indices=angle_extrema_indices,
-                    )
-                except Exception as e:
-                    # Handle the error, set RoM to NaN, and log the error
-                    segment_duration = len(group[DataColumns.TIME]) / fs
-                    active_logger.warning(
-                        f"Error computing RoM for segment {segment_nr}: {e}. "
-                        f"Setting to NaN (filtered={filtered}, "
-                        f"duration={segment_duration:.2f}s)"
-                    )
-                    rom = np.array([np.nan])
+        if rom_pieces:
+            params_dict = {
+                DataColumns.GAIT_SEGMENT_NR: segment_nr,
+                DataColumns.RANGE_OF_MOTION: np.concatenate(rom_pieces),
+                DataColumns.PEAK_VELOCITY: np.concatenate(pav_pieces),
+            }
 
-                try:
-                    pav = compute_peak_angular_velocity(
-                        velocity_array=velocity_array,
-                        angle_extrema_indices=angle_extrema_indices,
-                    )
-                except Exception as e:
-                    # Handle the error, set pav to NaN, and log the error
-                    segment_duration = len(group[DataColumns.TIME]) / fs
-                    active_logger.warning(
-                        f"Error computing PAV for segment {segment_nr}: {e}. "
-                        f"Setting to NaN (filtered={filtered}, "
-                        f"duration={segment_duration:.2f}s)"
-                    )
-                    pav = np.array([np.nan])
+            # Add data_segment_nr if it exists in the input data
+            if DataColumns.DATA_SEGMENT_NR in df.columns:
+                params_dict[DataColumns.DATA_SEGMENT_NR] = df[
+                    DataColumns.DATA_SEGMENT_NR
+                ].iat[rows[0]]
 
-                params_dict = {
-                    DataColumns.GAIT_SEGMENT_NR: segment_nr,
-                    DataColumns.RANGE_OF_MOTION: rom,
-                    DataColumns.PEAK_VELOCITY: pav,
-                }
+            df_params_segment = pd.DataFrame(params_dict)
 
-                # Add data_segment_nr if it exists in the input data
-                if DataColumns.DATA_SEGMENT_NR in group.columns:
-                    params_dict[DataColumns.DATA_SEGMENT_NR] = group[
-                        DataColumns.DATA_SEGMENT_NR
-                    ].iloc[0]
-
-                df_params_segment = pd.DataFrame(params_dict)
-
-                arm_swing_quantified.append(df_params_segment)
+            arm_swing_quantified.append(df_params_segment)
 
     if not arm_swing_quantified:
         # No valid arm swing segments found, return empty DataFrame
@@ -704,6 +665,113 @@ def quantify_arm_swing(
         arm_swing_quantified = pd.concat(arm_swing_quantified, ignore_index=True)
 
     return arm_swing_quantified, segment_meta
+
+
+def compute_detrended_angle(
+    time_array: np.ndarray,
+    velocity_array: np.ndarray,
+    fs: int,
+) -> np.ndarray:
+    """
+    Integrate the angular velocity to an angle and remove its moving average,
+    for each recorded stretch on its own.
+
+    A missing sample (time step above `MAX_SAMPLE_STEP_PERIODS` sampling
+    periods) starts a new stretch, so the angle is never integrated or
+    detrended across it.
+
+    Parameters
+    ----------
+    time_array : np.ndarray
+        Timestamps in seconds, in time order.
+    velocity_array : np.ndarray
+        Angular velocity of each sample.
+    fs : int
+        The sampling frequency of the sensor data.
+
+    Returns
+    -------
+    np.ndarray
+        The detrended angle of each sample.
+    """
+    max_step_s = MAX_SAMPLE_STEP_PERIODS / fs
+    stretch_starts = np.flatnonzero(np.diff(time_array) > max_step_s) + 1
+    return np.concatenate(
+        [
+            remove_moving_average_angle(
+                angle_array=compute_angle(
+                    time_array=stretch_time, velocity_array=stretch_velocity
+                ),
+                fs=fs,
+            )
+            for stretch_time, stretch_velocity in zip(
+                np.split(time_array, stretch_starts),
+                np.split(velocity_array, stretch_starts),
+            )
+        ]
+    )
+
+
+def quantify_swings_per_run(
+    rows: np.ndarray,
+    time_array: np.ndarray,
+    angle_array: np.ndarray,
+    velocity_array: np.ndarray,
+    fs: int,
+) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """
+    Compute range of motion and peak angular velocity of the swings in one
+    segment, for each run of consecutive samples on its own.
+
+    A run ends where a sample is not part of the segment (other arm activity)
+    or missing, so no swing spans either.
+
+    Parameters
+    ----------
+    rows : np.ndarray
+        Row numbers of the segment's samples in the arrays below, ascending.
+    time_array : np.ndarray
+        Timestamps in seconds of all gait samples.
+    angle_array : np.ndarray
+        Detrended angle of all gait samples.
+    velocity_array : np.ndarray
+        Angular velocity of all gait samples.
+    fs : int
+        The sampling frequency of the sensor data.
+
+    Returns
+    -------
+    tuple[list[np.ndarray], list[np.ndarray]]
+        Range of motion and peak angular velocity, one array per run that has
+        at least two extrema.
+    """
+    max_step_s = MAX_SAMPLE_STEP_PERIODS / fs
+    is_run_break = (np.diff(rows) > 1) | (np.diff(time_array[rows]) > max_step_s)
+    rom_runs = []
+    pav_runs = []
+    for run in np.split(rows, np.flatnonzero(is_run_break) + 1):
+        angle_extrema_indices, _, _ = extract_angle_extremes(
+            angle_array=angle_array[run],
+            sampling_frequency=fs,
+            max_frequency_activity=MAX_ARM_SWING_FREQUENCY_HZ,
+        )
+        if len(angle_extrema_indices) < 2:
+            continue
+
+        rom_runs.append(
+            compute_range_of_motion(
+                angle_array=angle_array[run],
+                extrema_indices=angle_extrema_indices,
+            )
+        )
+        pav_runs.append(
+            compute_peak_angular_velocity(
+                velocity_array=velocity_array[run],
+                angle_extrema_indices=angle_extrema_indices,
+            )
+        )
+
+    return rom_runs, pav_runs
 
 
 def aggregate_arm_swing_params(

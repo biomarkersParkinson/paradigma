@@ -657,6 +657,7 @@ def pca_transform_gyroscope(
     df: pd.DataFrame,
     y_gyro_colname: str,
     z_gyro_colname: str,
+    fit_mask: np.ndarray | None = None,
 ) -> np.ndarray:
     """
     Perform principal component analysis (PCA) on gyroscope data to estimate velocity.
@@ -669,6 +670,9 @@ def pca_transform_gyroscope(
         The column name for the y-axis gyroscope data.
     z_gyro_colname : str
         The column name for the z-axis gyroscope data.
+    fit_mask : np.ndarray, optional
+        Boolean array selecting the rows the PCA is fitted on. All rows are
+        transformed. If None, the PCA is fitted on all rows.
 
     Returns
     -------
@@ -679,9 +683,8 @@ def pca_transform_gyroscope(
     y_gyro_array = df[y_gyro_colname].to_numpy()
     z_gyro_array = df[z_gyro_colname].to_numpy()
 
-    # Fit PCA
-    fit_data = np.column_stack((y_gyro_array, z_gyro_array))
-    full_data = fit_data
+    full_data = np.column_stack((y_gyro_array, z_gyro_array))
+    fit_data = full_data if fit_mask is None else full_data[fit_mask]
 
     pca = PCA(n_components=2, svd_solver="auto", random_state=22)
     pca.fit(fit_data)
@@ -708,9 +711,7 @@ def compute_angle(time_array: np.ndarray, velocity_array: np.ndarray) -> np.ndar
         The estimated angle based on the cumulative trapezoidal integration
         of the angular velocity.
     """
-    # Perform integration and apply absolute value
-    angle_array = cumulative_trapezoid(y=velocity_array, x=time_array, initial=0)
-    return np.abs(angle_array)
+    return cumulative_trapezoid(y=velocity_array, x=time_array, initial=0)
 
 
 def remove_moving_average_angle(angle_array: np.ndarray, fs: float) -> pd.Series:
@@ -824,6 +825,24 @@ def extract_angle_extremes(
                         minima_indices = np.delete(minima_indices, i_pks)
                     i_pks -= 1
                 i_pks += 1
+
+    # The loop above can leave same-type extrema at the segment end
+    minima_set = {int(i) for i in minima_indices}
+    merged: list[int] = []
+    for idx in sorted(int(i) for i in np.concatenate([minima_indices, maxima_indices])):
+        if merged and ((idx in minima_set) == (merged[-1] in minima_set)):
+            is_min = idx in minima_set
+            more_extreme = (
+                angle_array[idx] < angle_array[merged[-1]]
+                if is_min
+                else angle_array[idx] > angle_array[merged[-1]]
+            )
+            if more_extreme:
+                merged[-1] = idx
+            continue
+        merged.append(idx)
+    minima_indices = np.array([i for i in merged if i in minima_set], dtype=object)
+    maxima_indices = np.array([i for i in merged if i not in minima_set], dtype=object)
 
     # Combine remaining extrema and compute range of motion
     angle_extrema_indices = np.sort(np.concatenate([minima_indices, maxima_indices]))
