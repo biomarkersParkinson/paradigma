@@ -523,8 +523,9 @@ def merge_predictions_with_timestamps(
     Returns:
     -------
     pd.DataFrame
-        The samples of `df_ts` that are in at least one window, with an additional
-        column for the averaged prediction probabilities.
+        All samples of `df_ts`, with an additional column for the averaged
+        prediction probabilities. Samples that are in no window, such as those
+        after the last window of a segment, get NaN.
 
     Raises:
     ------
@@ -562,10 +563,9 @@ def merge_predictions_with_timestamps(
         minlength=len(time_array),
     )
 
-    is_covered = n_windows > 0
-    return df_ts.loc[is_covered].assign(
-        **{pred_proba_colname: sum_proba[is_covered] / n_windows[is_covered]}
-    )
+    mean_proba = np.full(len(time_array), np.nan)
+    np.divide(sum_proba, n_windows, out=mean_proba, where=n_windows > 0)
+    return df_ts.assign(**{pred_proba_colname: mean_proba})
 
 
 def subset_data(df, config):

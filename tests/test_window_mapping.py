@@ -44,17 +44,27 @@ def test_sample_gets_mean_probability_of_its_windows(start_rows):
     np.testing.assert_allclose(result[PROBA], [0.2, 0.2, 0.4, 0.4, 0.6, 0.6])
 
 
-def test_samples_after_the_last_window_are_dropped():
+@pytest.mark.parametrize(
+    ("start_rows", "expected"),
+    [
+        pytest.param([1], [np.nan, 0.2, 0.2, np.nan], id="before_and_after_a_window"),
+        pytest.param([], [np.nan] * 4, id="no_windows"),
+    ],
+)
+def test_samples_outside_all_windows_are_kept_without_probability(start_rows, expected):
+    times = np.array([0.0, 0.5, 1.0, 1.5])
+
     result = map_to_samples(
-        times=[0.0, 0.25, 0.5, 0.75, 1.0],
-        start_rows=[0],
-        start_times=[0.0],
-        probas=[0.2],
+        times=times,
+        start_rows=start_rows,
+        start_times=times[np.array(start_rows, dtype=int)],
+        probas=[0.2] * len(start_rows),
         window_length_s=1,
-        fs=4,
+        fs=2,
     )
 
-    assert result[DataColumns.TIME].tolist() == [0.0, 0.25, 0.5, 0.75]
+    np.testing.assert_array_equal(result[DataColumns.TIME], times)
+    np.testing.assert_allclose(result[PROBA], expected)
 
 
 def test_window_across_a_gap_covers_its_samples_on_both_sides():
@@ -99,14 +109,15 @@ def test_start_time_may_be_rounded_by_up_to_half_a_sample(shift_samples):
         times, [fs], [1 + shift_samples / fs], [0.5], window_length_s=3, fs=fs
     )
 
-    np.testing.assert_array_equal(result[DataColumns.TIME], times[fs : 4 * fs])
+    covered = result[DataColumns.TIME][result[PROBA].notna()]
+    np.testing.assert_array_equal(covered, times[fs : 4 * fs])
 
 
 def test_window_length_is_rounded_down_to_whole_samples():
     # 1.5 s at 3 Hz is 4.5 samples
     result = map_to_samples(np.arange(6) / 3, [0], [0.0], [0.5], 1.5, fs=3)
 
-    assert len(result) == 4
+    assert result[PROBA].notna().sum() == 4
 
 
 def test_rows_are_counted_by_position_and_not_by_index_label():
@@ -119,7 +130,7 @@ def test_rows_are_counted_by_position_and_not_by_index_label():
         df_ts, df_predictions, PROBA, window_length_s=2, fs=1
     )
 
-    assert result[DataColumns.TIME].tolist() == [0.0, 1.0]
+    np.testing.assert_array_equal(result[PROBA], [0.5, 0.5, np.nan])
 
 
 def test_inputs_are_not_changed_and_timestamps_not_rounded():
