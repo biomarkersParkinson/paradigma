@@ -441,6 +441,153 @@ def test_gait_config_can_be_reused_for_a_recording_at_another_frequency(
     )
 
 
+def run_pipeline_with_predictions(monkeypatch, output_dir, gait_s, predict_clean_gait):
+    """
+    Run the gait pipeline on 60 s of 1 Hz arm swing, with fixed predictions.
+
+    Only samples in the (start, end) periods of gait_s are gait. predict_clean_gait
+    returns the probability of no other arm activity for each arm activity window.
+    """
+    df = create_imu_data(segment_lengths_s=[60], gaps_s=[])
+    df = df.drop(columns=GaitConfig(step="gait").gravity_colnames)
+    for colname in IMUConfig().gyroscope_colnames:
+        df[colname] += 100 * np.sin(2 * np.pi * df[DataColumns.TIME])
+
+    merge_predictions = gait_pipeline.merge_predictions_with_timestamps
+
+    def merge_with_fixed_gait(df_ts, pred_proba_colname, **kwargs):
+        if pred_proba_colname != DataColumns.PRED_GAIT_PROBA:
+            return merge_predictions(
+                df_ts=df_ts, pred_proba_colname=pred_proba_colname, **kwargs
+            )
+        # Half a sample of margin, as resampled times are not exact
+        time = df_ts[DataColumns.TIME] + 0.005
+        is_gait = np.any([(time >= start) & (time < end) for start, end in gait_s], 0)
+        return df_ts.assign(**{pred_proba_colname: is_gait.astype(float)})
+
+    monkeypatch.setattr(
+        gait_pipeline, "merge_predictions_with_timestamps", merge_with_fixed_gait
+    )
+    monkeypatch.setattr(
+        gait_pipeline, "detect_gait", lambda df, *args, **kwargs: np.ones(len(df))
+    )
+    monkeypatch.setattr(
+        gait_pipeline,
+        "filter_gait",
+        lambda df, *args, **kwargs: predict_clean_gait(df),
+    )
+    return gait_pipeline.run_gait_pipeline(df, watch_side="left", output_dir=output_dir)
+
+
+def predict_all_windows_clean(df):
+    return np.ones(len(df))
+
+
+def predict_first_window_clean(df):
+    return 0.9 * (np.arange(len(df)) == 0)
+
+
+def get_segment_durations(result, quantification):
+    segments = result["metadata"][quantification]["per_segment"].values()
+    return [segment["duration_s"] for segment in segments]
+
+
+def test_unfiltered_gait_segments_keep_samples_without_arm_activity_prediction(
+    monkeypatch, tmp_path
+):
+    # Windows of 3 s start every 0.75 s: the last 0.5 s of the first segment is in
+    # no window. The second segment has exactly the minimum length of 1.5 s
+    result = run_pipeline_with_predictions(
+        monkeypatch,
+        tmp_path,
+        [(5, 25), (30, 31.5)],
+        predict_clean_gait=predict_all_windows_clean,
+    )
+
+    assert result["_error"] is None
+    assert get_segment_durations(result, "unfiltered") == [20, 1.5]
+    assert get_segment_durations(result, "filtered") == [19.5]
+    filtered_segment = result["metadata"]["filtered"]["per_segment"][1]
+    assert filtered_segment["unfiltered_duration_s"] == 20
+
+
+@pytest.mark.parametrize(
+    ("gait_s", "predict_clean_gait"),
+    [
+        # Only the first 0.75 s has a mean probability above the threshold
+        pytest.param(
+            [(5, 25)], predict_first_window_clean, id="clean_gait_is_too_short"
+        ),
+        pytest.param(
+            [(5, 7), (30, 32)],
+            predict_all_windows_clean,
+            id="gait_is_shorter_than_a_window",
+        ),
+        pytest.param(
+            [(5, 6), (30, 32)],
+            predict_all_windows_clean,
+            id="only_some_gait_is_long_enough",
+        ),
+    ],
+)
+def test_unfiltered_results_are_kept_without_usable_filtered_gait(
+    monkeypatch, tmp_path, gait_s, predict_clean_gait
+):
+    result = run_pipeline_with_predictions(
+        monkeypatch, tmp_path, gait_s, predict_clean_gait
+    )
+
+    assert result["_error"] is None
+    assert len(result["quantification"]["unfiltered"]) > 0
+    assert result["quantification"]["filtered"].empty
+    assert get_segment_durations(result, "filtered") == []
+
+
+def test_gait_below_the_minimum_segment_length_gives_empty_results(
+    monkeypatch, tmp_path
+):
+    result = run_pipeline_with_predictions(
+        monkeypatch, tmp_path, [(5, 6)], predict_clean_gait=predict_all_windows_clean
+    )
+
+    assert result["_error"] is None
+    assert result["quantification"]["unfiltered"].empty
+    assert result["quantification"]["filtered"].empty
+
+
+@pytest.mark.parametrize("failing_filtered", [True, False])
+def test_other_errors_in_quantification_are_reported(
+    monkeypatch, tmp_path, failing_filtered
+):
+    quantify_arm_swing = gait_pipeline.quantify_arm_swing
+
+    def fail_once(df, filtered, **kwargs):
+        if filtered == failing_filtered:
+            raise ValueError("Not about segment length")
+        return quantify_arm_swing(df=df, filtered=filtered, **kwargs)
+
+    monkeypatch.setattr(gait_pipeline, "quantify_arm_swing", fail_once)
+
+    result = run_pipeline_with_predictions(
+        monkeypatch, tmp_path, [(5, 25)], predict_clean_gait=predict_all_windows_clean
+    )
+
+    assert "Not about segment length" in result["_error"]
+
+
+def test_other_errors_in_arm_activity_features_are_reported(monkeypatch, tmp_path):
+    def fail(*args, **kwargs):
+        raise ValueError("Not about segment length")
+
+    monkeypatch.setattr(gait_pipeline, "extract_arm_activity_features", fail)
+
+    result = run_pipeline_with_predictions(
+        monkeypatch, tmp_path, [(5, 25)], predict_clean_gait=predict_all_windows_clean
+    )
+
+    assert "Not about segment length" in result["_error"]
+
+
 def test_gait_segment_nr_column_name():
     """
     Test that gait_segment_nr column is present and backward compatibility is
@@ -630,4 +777,4 @@ def test_stored_gait_predictions_can_be_mapped_to_samples(shared_datadir: Path):
     )
 
     # The 725 windows of 6 s start every second
-    assert len(result) == (724 + 6) * 100
+    assert result[DataColumns.PRED_GAIT_PROBA].notna().sum() == (724 + 6) * 100

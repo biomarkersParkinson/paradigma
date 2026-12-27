@@ -28,6 +28,7 @@ from paradigma.feature_extraction import (
 )
 from paradigma.preprocessing import preprocess_imu_data
 from paradigma.segmenting import (
+    SegmentsTooShortError,
     WindowedDataExtractor,
     create_segments,
     discard_segments,
@@ -346,8 +347,8 @@ def extract_arm_activity_features(
             "all segments are too short. "
             f"Data shape: {df.shape}, segments: {n_segments}"
         )
-        active_logger.error(error_msg)
-        raise ValueError(error_msg)
+        active_logger.warning(error_msg)
+        raise SegmentsTooShortError(error_msg)
 
     # Slice columns for accelerometer, gravity, gyroscope, angle, and velocity
     extractor = WindowedDataExtractor(windowed_colnames)
@@ -954,6 +955,40 @@ def extract_spectral_domain_features(
     return pd.DataFrame(feature_dict)
 
 
+def _quantify_arm_swing_or_empty(
+    df: pd.DataFrame,
+    filtered: bool,
+    config: GaitConfig,
+    start_dt: datetime.datetime | None,
+    gait_segment_categories: list[tuple] | None,
+    active_logger: logging.Logger,
+) -> tuple[pd.DataFrame, dict]:
+    """Quantify arm swing, with empty results if there is no usable gait."""
+    try:
+        if filtered and not df[DataColumns.PRED_NO_OTHER_ARM_ACTIVITY].any():
+            raise SegmentsTooShortError("All gait has other arm activity.")
+        return quantify_arm_swing(
+            df=df,
+            fs=config.sampling_frequency,
+            filtered=filtered,
+            max_segment_gap_s=config.max_segment_gap_s,
+            min_segment_length_s=config.min_segment_length_s,
+            start_dt=start_dt,
+            custom_logger=active_logger,
+            gait_segment_categories=gait_segment_categories,
+        )
+    except SegmentsTooShortError as exc:
+        active_logger.warning(
+            "No usable %s gait (%s). Returning empty arm swing results.",
+            "filtered" if filtered else "unfiltered",
+            exc,
+        )
+        return _empty_arm_swing_df(df), {
+            "combined": {"duration_s": 0},
+            "per_segment": {},
+        }
+
+
 def run_gait_pipeline(
     df_prepared: pd.DataFrame,
     watch_side: str,
@@ -1244,9 +1279,24 @@ def run_gait_pipeline(
 
             # Step 4: Extract arm activity features
             active_logger.info("Step 4: Extracting arm activity features")
-            df_arm_activity = extract_arm_activity_features(
-                df_gait_only, arm_activity_config, custom_logger=active_logger
-            )
+            try:
+                df_arm_activity = extract_arm_activity_features(
+                    df_gait_only, arm_activity_config, custom_logger=active_logger
+                )
+            except SegmentsTooShortError as exc:
+                active_logger.warning(
+                    "No arm activity predictions (%s). Only unfiltered gait can be "
+                    "quantified.",
+                    exc,
+                )
+                df_arm_activity = pd.DataFrame(
+                    columns=[
+                        DataColumns.TIME,
+                        DataColumns.WINDOW_START_ROW,
+                        DataColumns.PRED_NO_OTHER_ARM_ACTIVITY_PROBA,
+                    ],
+                    dtype=float,
+                )
 
             # Step 5: Filter gait (remove other arm activities)
             active_logger.info("Step 5: Filtering gait")
@@ -1263,15 +1313,15 @@ def run_gait_pipeline(
 
             # Filter gait returns probabilities which we add to the arm activity
             # features
-            arm_activity_probabilities = filter_gait(
-                df_arm_activity, classifier_package_arm_activity, parallel=False
-            )
+            if not df_arm_activity.empty:
+                df_arm_activity[DataColumns.PRED_NO_OTHER_ARM_ACTIVITY_PROBA] = (
+                    filter_gait(
+                        df_arm_activity, classifier_package_arm_activity, parallel=False
+                    )
+                )
 
-            df_arm_activity[DataColumns.PRED_NO_OTHER_ARM_ACTIVITY_PROBA] = (
-                arm_activity_probabilities
-            )
-
-            # Merge predictions back with timestamps
+            # Merge predictions back with timestamps. Gait samples without a
+            # prediction stay in the unfiltered gait, but are not filtered gait
             df_arm_activity_with_time = merge_predictions_with_timestamps(
                 df_ts=df_gait_only,
                 df_predictions=df_arm_activity,
@@ -1324,69 +1374,29 @@ def run_gait_pipeline(
             # Step 6a: Quantify arm swing (unfiltered - all gait)
             # Always compute unfiltered quantification, even if there's no clean gait
             active_logger.info("Step 6a: Quantifying arm swing (unfiltered)")
-            try:
-                quantified_arm_swing_unfiltered, gait_segment_meta_unfiltered = (
-                    quantify_arm_swing(
-                        df=df_arm_activity_with_time,
-                        fs=arm_activity_config.sampling_frequency,
-                        filtered=False,  # Quantify all gait
-                        max_segment_gap_s=arm_activity_config.max_segment_gap_s,
-                        min_segment_length_s=arm_activity_config.min_segment_length_s,
-                        start_dt=start_dt,
-                        custom_logger=active_logger,
-                        gait_segment_categories=gait_segment_categories,
-                    )
+            quantified_arm_swing_unfiltered, gait_segment_meta_unfiltered = (
+                _quantify_arm_swing_or_empty(
+                    df=df_arm_activity_with_time,
+                    filtered=False,
+                    config=arm_activity_config,
+                    start_dt=start_dt,
+                    gait_segment_categories=gait_segment_categories,
+                    active_logger=active_logger,
                 )
-            except ValueError as exc:
-                active_logger.warning(
-                    "Arm swing quantification (unfiltered) failed (%s). "
-                    "Returning empty unfiltered arm swing results.",
-                    exc,
-                )
-                quantified_arm_swing_unfiltered = _empty_arm_swing_df(
-                    df_arm_activity_with_time
-                )
-                gait_segment_meta_unfiltered = {
-                    "combined": {"duration_s": 0},
-                    "per_segment": {},
-                }
+            )
 
-            # Check if there's clean gait for filtered quantification
-            if (
-                len(
-                    df_arm_activity_with_time.loc[
-                        df_arm_activity_with_time[
-                            DataColumns.PRED_NO_OTHER_ARM_ACTIVITY
-                        ]
-                        == 1
-                    ]
+            # Step 6b: Quantify arm swing (filtered - clean gait only)
+            active_logger.info("Step 6b: Quantifying arm swing (filtered)")
+            quantified_arm_swing_filtered, gait_segment_meta_filtered = (
+                _quantify_arm_swing_or_empty(
+                    df=df_arm_activity_with_time,
+                    filtered=True,
+                    config=arm_activity_config,
+                    start_dt=start_dt,
+                    gait_segment_categories=gait_segment_categories,
+                    active_logger=active_logger,
                 )
-                == 0
-            ):
-                active_logger.warning("No clean gait data remaining after filtering")
-                # Set empty filtered results but continue to save/offset logic
-                quantified_arm_swing_filtered = _empty_arm_swing_df(
-                    df_arm_activity_with_time
-                )
-                gait_segment_meta_filtered = {
-                    "combined": {"duration_s": 0},
-                    "per_segment": {},
-                }
-            else:
-                # Step 6b: Quantify arm swing (filtered - clean gait only)
-                active_logger.info("Step 6b: Quantifying arm swing (filtered)")
-                quantified_arm_swing_filtered, gait_segment_meta_filtered = (
-                    quantify_arm_swing(
-                        df=df_arm_activity_with_time,
-                        fs=arm_activity_config.sampling_frequency,
-                        filtered=True,  # Quantify clean gait only
-                        max_segment_gap_s=arm_activity_config.max_segment_gap_s,
-                        min_segment_length_s=arm_activity_config.min_segment_length_s,
-                        start_dt=start_dt,
-                        custom_logger=active_logger,
-                        gait_segment_categories=gait_segment_categories,
-                    )
-                )
+            )
 
             # Apply segment number offsets for multi-file processing
             if segment_number_offset_unfiltered > 0:

@@ -578,12 +578,12 @@ print(f"   Metadata: {tremor_meta}")
        Columns: ['gait_segment_nr', 'range_of_motion', 'peak_velocity', 'file_key']... (4 total)
        Files: ['imu_segment0001' 'imu_segment0002']
 
-    Unfiltered arm swing quantification (12063 'swings'):
+    Unfiltered arm swing quantification (12306 'swings'):
 
     Filtered gait aggregation:
        Gait segment categories: ['0_20', '20_inf']
        Aggregates for 0-20s segments: ['duration_s', 'median_range_of_motion', '95p_range_of_motion', 'median_cov_range_of_motion', 'mean_cov_range_of_motion', 'median_peak_velocity', '95p_peak_velocity', 'median_cov_peak_velocity', 'mean_cov_peak_velocity']
-       First filtered gait segment: {'start_s': 2221.7128712871286, 'end_s': 2230.6534653465346, 'duration_s': 8.94059405940594, 'unfiltered_duration_s': 12.653465346534654, 'segment_categories': ['0_20'], 'start_dt': '2019-08-20T11:16:17.712871+00:00', 'end_dt': '2019-08-20T11:16:26.653465+00:00'}
+       First filtered gait segment: {'start_s': 2221.7128712871286, 'end_s': 2230.6534653465346, 'duration_s': 8.94059405940594, 'unfiltered_duration_s': 13.0, 'segment_categories': ['0_20'], 'start_dt': '2019-08-20T11:16:17.712871+00:00', 'end_dt': '2019-08-20T11:16:26.653465+00:00'}
 
     Tremor quantification (27056 windows):
        Columns: ['time', 'pred_arm_at_rest', 'pred_tremor_checked', 'tremor_power', 'time_dt']... (6 total)
@@ -691,7 +691,7 @@ results_end_to_end['quantifications'][pipeline]['filtered'].head()
       "start_s": 124.5,
       "end_s": 127.50000000000001,
       "duration_s": 3.0,
-      "unfiltered_duration_s": 124.5,
+      "unfiltered_duration_s": 125.0,
       "segment_categories": [
         "20_inf"
       ],
@@ -720,26 +720,26 @@ results_end_to_end['quantifications'][pipeline]['filtered'].head()
     Unfiltered Gait Aggregations:
     {
       "0_20": {
-        "duration_s": 33.0,
-        "median_range_of_motion": 18.02125688977499,
-        "95p_range_of_motion": 48.986734305019894,
-        "median_cov_range_of_motion": 0.687686838886993,
-        "mean_cov_range_of_motion": 0.7212093927303481,
-        "median_peak_velocity": 85.12715192610227,
-        "95p_peak_velocity": 200.24091393958028,
-        "median_cov_peak_velocity": 0.4509692493413289,
-        "mean_cov_peak_velocity": 0.5755534586600687
+        "duration_s": 36.0,
+        "median_range_of_motion": 19.75775270416029,
+        "95p_range_of_motion": 48.36497640980501,
+        "median_cov_range_of_motion": 0.6730021158319767,
+        "mean_cov_range_of_motion": 0.5906378788542878,
+        "median_peak_velocity": 86.37339878549695,
+        "95p_peak_velocity": 313.788871044544,
+        "median_cov_peak_velocity": 0.40469723463843876,
+        "mean_cov_peak_velocity": 0.5149381468360076
       },
       "20_inf": {
-        "duration_s": 238.5,
-        "median_range_of_motion": 38.25306451728637,
-        "95p_range_of_motion": 67.37535941984778,
-        "median_cov_range_of_motion": 0.4132725188180708,
-        "mean_cov_range_of_motion": 0.4468700296741544,
-        "median_peak_velocity": 153.14054897053953,
-        "95p_peak_velocity": 221.23828397076488,
-        "median_cov_peak_velocity": 0.3403787852424016,
-        "mean_cov_peak_velocity": 0.3860157786145167
+        "duration_s": 239.0,
+        "median_range_of_motion": 38.342743839154025,
+        "95p_range_of_motion": 67.22639895286649,
+        "median_cov_range_of_motion": 0.4158950657294743,
+        "mean_cov_range_of_motion": 0.4480849669042482,
+        "median_peak_velocity": 153.1764789717517,
+        "95p_peak_velocity": 222.81544029631138,
+        "median_cov_peak_velocity": 0.340046823316599,
+        "mean_cov_peak_velocity": 0.3839854514570004
       }
     }
 
@@ -941,7 +941,7 @@ filtered_gait_df.head()
     WARNING: Time column has irregular sampling
 
 
-    Number of detected gait segments: 45
+    Number of detected gait segments: 51
 
     Number of arm swings: 1797
     Individual arm swings:

@@ -9,6 +9,10 @@ from paradigma.util import deprecated
 logger = logging.getLogger(__name__)
 
 
+class SegmentsTooShortError(ValueError):
+    """No segment is long enough to analyze."""
+
+
 def tabulate_windows(
     df: pd.DataFrame,
     columns: list[str],
@@ -368,7 +372,7 @@ def discard_segments(
     df = df[df[segment_nr_colname].map(counts_map) >= min_samples].copy()
 
     if df.empty:
-        raise ValueError(
+        raise SegmentsTooShortError(
             f"All segments were removed: no segment ≥ {min_samples} samples."
         )
 
