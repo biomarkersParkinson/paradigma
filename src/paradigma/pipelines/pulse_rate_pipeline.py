@@ -300,7 +300,7 @@ def estimate_pulse_rate(
         t_pr_rel[pr_pos : pr_pos + n_pr] = pr_time
         pr_pos += n_pr
 
-    df_pr = pd.DataFrame({"time": t_pr_rel, "pulse_rate": v_pr_rel})
+    df_pr = pd.DataFrame({"time": t_pr_rel[:pr_pos], "pulse_rate": v_pr_rel[:pr_pos]})
 
     return df_pr
 
@@ -676,11 +676,12 @@ def run_pulse_rate_pipeline(
             steps_executed.append("preprocessing")
             result_dict["preprocessing"] = df_ppg_proc
 
-            # Sync detected frequency to pulse_rate_config
-            if ppg_config.sampling_frequency is not None:
-                pulse_rate_config._set_sampling_frequency_detected(
-                    ppg_config.sampling_frequency
-                )
+            # Sync detected frequency to pulse_rate_config, including the
+            # parameters that are given in samples
+            fs = ppg_config.sampling_frequency
+            if fs is not None and fs != pulse_rate_config.ppg_sampling_frequency:
+                pulse_rate_config.ppg_sampling_frequency = fs
+                pulse_rate_config.set_sensor("ppg")
 
             if "preprocessing" in store_intermediate:
                 preprocessing_dir = output_dir / "preprocessing"

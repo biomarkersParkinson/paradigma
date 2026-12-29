@@ -88,6 +88,25 @@ def test_pulse_rate_pipeline_integration():
         assert "aggregations" in results
 
 
+@pytest.mark.parametrize("sampling_frequency", [25, 30, 100])
+def test_pulse_rate_pipeline_sampling_frequency(tmp_path, sampling_frequency):
+    """The estimates should not depend on the sampling frequency."""
+    time = np.arange(0, 120, 1 / sampling_frequency)
+    ppg = np.sin(2 * np.pi * 1.2 * time)  # 72 bpm
+    is_noise = (time < 15) | (time > 105)
+    ppg[is_noise] = np.random.default_rng(0).normal(0, 1, is_noise.sum())
+
+    result = run_pulse_rate_pipeline(
+        pd.DataFrame({DataColumns.TIME: time, DataColumns.PPG: ppg}), tmp_path
+    )
+
+    assert result["_error"] is None
+    df_pr = result["quantification"]
+    assert len(df_pr) > 40
+    np.testing.assert_allclose(np.diff(df_pr["time"]), 2)
+    assert df_pr["pulse_rate"].median() == pytest.approx(72, abs=1)
+
+
 @pytest.mark.skipif(not HAS_TESTING_UTILS, reason="Testing utilities not available")
 def compare_ppg_preprocessing(
     shared_datadir: Path, binaries_pairs: list[tuple[str, str]]
