@@ -8,7 +8,9 @@ These tests verify that:
 4. Error handling works correctly
 """
 
+import logging
 import tempfile
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -267,3 +269,140 @@ class TestErrorHandling:
                     run_steps=["preprocessing"],
                     return_intermediate=["quantification"],  # Not in run_steps
                 )
+
+
+class TestLoggingCleanup:
+    """Test run_paradigma log handler cleanup and log level restoration."""
+
+    def test_file_handler_removed_and_closed_on_exception(self, tmp_path: Path):
+        """Failed runs must not leak open FileHandlers on the paradigma logger."""
+        package_logger = logging.getLogger("paradigma")
+        initial_handlers = list(package_logger.handlers)
+        empty_dir = tmp_path / "empty"
+        empty_dir.mkdir()
+
+        for i in (1, 2):
+            out_dir = tmp_path / f"failed_{i}"
+            with pytest.raises(ValueError, match="No data files found"):
+                run_paradigma(
+                    data_path=empty_dir,
+                    pipelines="tremor",
+                    output_dir=out_dir,
+                )
+            assert list(package_logger.handlers) == initial_handlers
+
+        marker = "message after failed runs"
+        package_logger.info(marker)
+        for i in (1, 2):
+            log_files = list((tmp_path / f"failed_{i}").glob("*.log"))
+            assert len(log_files) == 1
+            assert marker not in log_files[0].read_text(encoding="utf-8")
+
+    def test_caller_file_handler_preserved_on_success_and_exception(
+        self, tmp_path: Path
+    ):
+        """run_paradigma must leave caller-owned FileHandlers attached and open."""
+        package_logger = logging.getLogger("paradigma")
+        caller_log = tmp_path / "caller.log"
+        own_handler = logging.FileHandler(caller_log)
+        package_logger.addHandler(own_handler)
+        try:
+            df = create_test_imu_data(duration_seconds=30)
+            run_paradigma(
+                dfs=df,
+                pipelines="tremor",
+                output_dir=tmp_path / "ok",
+                skip_preparation=True,
+            )
+            assert own_handler in package_logger.handlers
+            assert own_handler.stream is not None
+            assert (
+                sum(isinstance(h, logging.FileHandler) for h in package_logger.handlers)
+                == 1
+            )
+
+            empty_dir = tmp_path / "empty"
+            empty_dir.mkdir()
+            with pytest.raises(ValueError, match="No data files found"):
+                run_paradigma(
+                    data_path=empty_dir,
+                    pipelines="tremor",
+                    output_dir=tmp_path / "failed",
+                )
+            assert own_handler in package_logger.handlers
+            assert own_handler.stream is not None
+
+            post_msg = "caller handler still writes"
+            package_logger.warning(post_msg)
+            own_handler.flush()
+            assert post_msg in caller_log.read_text(encoding="utf-8")
+        finally:
+            package_logger.removeHandler(own_handler)
+            own_handler.close()
+
+    @pytest.mark.parametrize("initial_level", [logging.NOTSET, logging.WARNING])
+    def test_package_logger_level_restored(self, tmp_path: Path, initial_level: int):
+        """Restore package logger level after success, run errors, and setup errors."""
+        package_logger = logging.getLogger("paradigma")
+        saved_level = package_logger.level
+        package_logger.setLevel(initial_level)
+        try:
+            df = create_test_imu_data(duration_seconds=30)
+            run_paradigma(
+                dfs=df,
+                pipelines="tremor",
+                output_dir=tmp_path / "ok",
+                skip_preparation=True,
+                logging_level=logging.DEBUG,
+            )
+            assert package_logger.level == initial_level
+
+            empty_dir = tmp_path / "empty"
+            empty_dir.mkdir()
+            with pytest.raises(ValueError, match="No data files found"):
+                run_paradigma(
+                    data_path=empty_dir,
+                    pipelines="tremor",
+                    output_dir=tmp_path / "failed",
+                    logging_level=logging.DEBUG,
+                )
+            assert package_logger.level == initial_level
+
+            # Setup error before FileHandler is attached (output_dir is a file)
+            blocking_file = tmp_path / "not_a_dir"
+            blocking_file.write_text("x", encoding="utf-8")
+            with pytest.raises(OSError):
+                run_paradigma(
+                    data_path=empty_dir,
+                    pipelines="tremor",
+                    output_dir=blocking_file,
+                    logging_level=logging.DEBUG,
+                )
+            assert package_logger.level == initial_level
+        finally:
+            package_logger.setLevel(saved_level)
+
+    def test_custom_logger_preserves_package_level_and_cleans_file_handler(
+        self, tmp_path: Path
+    ):
+        """Providing custom_logger leaves package level unchanged and cleans up file."""
+        package_logger = logging.getLogger("paradigma")
+        saved_level = package_logger.level
+        initial_handlers = list(package_logger.handlers)
+        custom_logger = logging.getLogger("test_custom_paradigma_logger")
+        package_logger.setLevel(logging.WARNING)
+        try:
+            empty_dir = tmp_path / "empty"
+            empty_dir.mkdir()
+            with pytest.raises(ValueError, match="No data files found"):
+                run_paradigma(
+                    data_path=empty_dir,
+                    pipelines="tremor",
+                    output_dir=tmp_path / "custom_failed",
+                    logging_level=logging.DEBUG,
+                    custom_logger=custom_logger,
+                )
+            assert package_logger.level == logging.WARNING
+            assert list(package_logger.handlers) == initial_handlers
+        finally:
+            package_logger.setLevel(saved_level)
