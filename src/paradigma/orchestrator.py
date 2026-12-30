@@ -21,6 +21,7 @@ Supports multi-file processing with automatic segment numbering and metadata tra
 
 import json
 import logging
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -67,6 +68,38 @@ def _empty_gait_quantification_df() -> pd.DataFrame:
             DataColumns.PEAK_VELOCITY,
         ]
     )
+
+
+@contextmanager
+def _configure_run_logging(
+    package_logger: logging.Logger,
+    output_dir: Path,
+    logging_level: int,
+    custom_logger: logging.Logger | None,
+):
+    """Configure package logging and a per-run file handler, restoring both on exit."""
+    previous_level = package_logger.level
+    file_handler: logging.FileHandler | None = None
+    try:
+        if custom_logger is None:
+            package_logger.setLevel(logging_level)
+
+        output_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M")
+        log_file = output_dir / f"paradigma_run_{timestamp}.log"
+        file_handler = logging.FileHandler(log_file)
+        file_handler.setLevel(logging.INFO)
+        file_handler.setFormatter(
+            logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        )
+        package_logger.addHandler(file_handler)
+        yield log_file
+    finally:
+        if file_handler is not None:
+            package_logger.removeHandler(file_handler)
+            file_handler.close()
+        if custom_logger is None:
+            package_logger.setLevel(previous_level)
 
 
 def run_paradigma(
@@ -341,30 +374,88 @@ def run_paradigma(
     # Get package logger for configuration (affects all paradigma.* modules)
     package_logger = logging.getLogger("paradigma")
 
-    # Configure package-wide logging level for all paradigma modules
-    if custom_logger is None:
-        package_logger.setLevel(logging_level)
+    # Convert output directory before setting up file logging
+    output_dir = Path(output_dir)
 
+    with _configure_run_logging(
+        package_logger=package_logger,
+        output_dir=output_dir,
+        logging_level=logging_level,
+        custom_logger=custom_logger,
+    ) as log_file:
+        return _execute_paradigma(
+            data_path=data_path,
+            dfs=dfs,
+            start_dt=start_dt,
+            run_steps=run_steps,
+            save_intermediate=save_intermediate,
+            return_intermediate=return_intermediate,
+            output_dir=output_dir,
+            skip_preparation=skip_preparation,
+            pipelines=pipelines,
+            watch_side=watch_side,
+            accelerometer_units=accelerometer_units,
+            gyroscope_units=gyroscope_units,
+            time_input_unit=time_input_unit,
+            column_mapping=column_mapping,
+            device_orientation=device_orientation,
+            file_pattern=file_pattern,
+            aggregates=aggregates,
+            gait_segment_categories=gait_segment_categories,
+            split_by_gaps=split_by_gaps,
+            max_gap_seconds=max_gap_seconds,
+            min_segment_seconds=min_segment_seconds,
+            imu_config=imu_config,
+            ppg_config=ppg_config,
+            gait_config=gait_config,
+            arm_activity_config=arm_activity_config,
+            tremor_config=tremor_config,
+            pulse_rate_config=pulse_rate_config,
+            logging_level=logging_level,
+            active_logger=active_logger,
+            log_file=log_file,
+        )
+
+
+def _execute_paradigma(
+    *,
+    data_path: str | Path | None,
+    dfs: pd.DataFrame | list[pd.DataFrame] | dict[str, pd.DataFrame] | None,
+    start_dt: datetime | list[datetime] | dict[str, datetime] | None,
+    run_steps: list[str],
+    save_intermediate: list[str],
+    return_intermediate: list[str],
+    output_dir: Path,
+    skip_preparation: bool,
+    pipelines: list[str],
+    watch_side: str | None,
+    accelerometer_units: str,
+    gyroscope_units: str,
+    time_input_unit: TimeUnit,
+    column_mapping: dict[str, str] | None,
+    device_orientation: list[str] | None,
+    file_pattern: str | list[str] | None,
+    aggregates: list[str] | None,
+    gait_segment_categories: list[tuple[float, float] | list[float] | str] | None,
+    split_by_gaps: bool,
+    max_gap_seconds: float | None,
+    min_segment_seconds: float | None,
+    imu_config: IMUConfig | None,
+    ppg_config: PPGConfig | None,
+    gait_config: GaitConfig | None,
+    arm_activity_config: GaitConfig | None,
+    tremor_config: TremorConfig | None,
+    pulse_rate_config: PulseRateConfig | None,
+    logging_level: int,
+    active_logger: logging.Logger,
+    log_file: Path,
+) -> dict[str, pd.DataFrame | dict]:
     if data_path is not None:
         data_path = Path(data_path)
         active_logger.info(f"Applying ParaDigMa pipelines to {data_path}")
     else:
         active_logger.info("Applying ParaDigMa pipelines to provided DataFrame")
 
-    # Convert and create output directory
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    # Setup logging to file - add handler to package logger so ALL paradigma modules
-    # log to file
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M")
-    log_file = output_dir / f"paradigma_run_{timestamp}.log"
-    file_handler = logging.FileHandler(log_file)
-    file_handler.setLevel(logging.INFO)
-    file_handler.setFormatter(
-        logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-    )
-    package_logger.addHandler(file_handler)
     active_logger.info(f"Logging to {log_file}")
 
     # Log which steps will be executed and returned
@@ -1263,12 +1354,5 @@ def run_paradigma(
                     DETAILED_INFO,
                     f"{pipeline_name.capitalize()}: No successful results",
                 )
-
-    # Close file handler to release log file - remove from package logger
-    package_logger = logging.getLogger("paradigma")
-    for handler in package_logger.handlers[:]:
-        if isinstance(handler, logging.FileHandler):
-            handler.close()
-            package_logger.removeHandler(handler)
 
     return all_results
